@@ -131,6 +131,7 @@ object SecureClipboard {
     private const val PREFS = "clip"
     private const val KEY_CLEAR_AT = "clear_at"
     private val handler = Handler(Looper.getMainLooper())
+    private var warnedKeyboard = false
 
     fun copy(context: Context, text: String, what: String) {
         val app = context.applicationContext
@@ -140,8 +141,13 @@ object SecureClipboard {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
         cm.setPrimaryClip(clip)
-        // Android 13+ shows its own "Copied" chip; older versions need a toast
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        // Keyboards like Samsung's save every copy in their own history, which no app can clear: say so, once per run
+        val keeper = if (warnedKeyboard) null else PrivacyCheck.historyKeyboard(app)
+        if (keeper != null) {
+            warnedKeyboard = true
+            Toast.makeText(app, "$what copied. $keeper keeps copies in its clipboard: delete it there after you paste.", Toast.LENGTH_LONG).show()
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            // Android 13+ shows its own "Copied" chip; older versions need a toast
             Toast.makeText(app, "$what copied · clipboard clears in 45s", Toast.LENGTH_SHORT).show()
         }
         val at = System.currentTimeMillis() + CLEAR_AFTER_MS

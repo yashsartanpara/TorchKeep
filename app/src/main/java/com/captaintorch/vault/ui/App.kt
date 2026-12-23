@@ -719,7 +719,7 @@ private fun SecurityScreen(strongBox: Boolean, onBack: () -> Unit) {
         "AES-256-GCM encryption" to "All cards are stored in one encrypted file. The decryption key exists in memory only while the vault is open.",
         "Auto-lock" to "More → Auto-lock sets how long the vault stays open while you're away. Immediately also locks after 2 minutes without a touch and allows 2 minutes for selected app-launched activities. Turning off the screen locks the vault with every setting.",
         "No screenshots" to "Screenshots and screen recording are blocked, and the app shows blank in Recents.",
-        "Clipboard hygiene" to "Copied numbers are marked sensitive (hidden from previews) and wiped after 45 seconds.",
+        "Clipboard hygiene" to "Copied numbers are marked sensitive (hidden from previews) and wiped after 45 seconds. Some keyboards, like Samsung Keyboard, still save them in their own clipboard history; Gboard doesn't.",
         "Hidden from screen readers" to "On Android 14+, apps with accessibility access can't read TorchKeep's screen. Real assistive tools like TalkBack still work.",
         "Pay needs an unlocked phone" to "The Pay notification's Copy buttons do nothing while the phone is locked, so other apps can't use them then.",
         "No cloud backup" to "Android backup and phone-to-phone transfer are switched off for this app.",

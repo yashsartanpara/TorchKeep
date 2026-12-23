@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Finds installed (non-system) apps that could see card data outside TorchKeep:
  * notification access (the Pay notification), accessibility access (screens and typing)
- * and a third-party keyboard (can read the clipboard and everything typed).
+ * and a keyboard that keeps its own clipboard history (can read the clipboard and everything typed).
  * Only reads Android's own settings; nothing leaves the phone.
  */
 object PrivacyCheck {
@@ -65,8 +65,11 @@ object PrivacyCheck {
     private const val PREFS = "ui"
     private const val TRUSTED = "privacy_trusted"
 
-    /** Keyboards from Google and Samsung respect "sensitive" clips and keep no clipboard history of them. */
-    private val TRUSTED_KEYBOARDS = setOf("com.google.android.inputmethod.latin", "com.samsung.android.honeyboard")
+    /**
+     * Gboard respects "sensitive" clips and keeps no clipboard history of them. Samsung Keyboard does not:
+     * it saves TorchKeep's copies in plain text, and no app can delete them from there.
+     */
+    private val TRUSTED_KEYBOARDS = setOf("com.google.android.inputmethod.latin")
 
     fun scan(c: Context): List<RiskyApp> {
         val out = mutableListOf<RiskyApp>()
@@ -86,13 +89,20 @@ object PrivacyCheck {
             .filter { !isSystem(c, it.packageName) }
             .distinctBy { it.packageName }
             .forEach { out += RiskyApp(Kind.ACCESSIBILITY, it.packageName, label(c, it.packageName), ComponentName(it.packageName, it.name)) }
-        // Current keyboard
-        Settings.Secure.getString(cr, Settings.Secure.DEFAULT_INPUT_METHOD)
-            ?.let { ComponentName.unflattenFromString(it) }
-            ?.takeIf { it.packageName !in TRUSTED_KEYBOARDS && !isSystem(c, it.packageName) }
+        // Current keyboard: listed even when it came with the phone (Samsung Keyboard keeps copies in its history)
+        currentKeyboard(c)
+            ?.takeIf { it.packageName !in TRUSTED_KEYBOARDS }
             ?.let { out += RiskyApp(Kind.KEYBOARD, it.packageName, label(c, it.packageName), it) }
         return out
     }
+
+    private fun currentKeyboard(c: Context): ComponentName? =
+        Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.let { ComponentName.unflattenFromString(it) }
+
+    /** Name of the current keyboard if it may keep copies in its own clipboard history, else null. */
+    fun historyKeyboard(c: Context): String? =
+        currentKeyboard(c)?.packageName?.takeIf { it !in TRUSTED_KEYBOARDS }?.let { label(c, it) }
 
     fun trusted(c: Context): Set<String> =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(TRUSTED, emptySet()).orEmpty()
@@ -226,14 +236,14 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onToast: (String) -> Unit) {
             Section(
                 kind = PrivacyCheck.Kind.KEYBOARD,
                 title = "Keyboard (clipboard)",
-                why = "Your keyboard sees everything you type and can read the clipboard, so it can see a copied card number or CVV. Gboard and Samsung Keyboard hide TorchKeep's copies from clipboard history.",
-                steps = "Settings → System → Keyboard (or General management → Keyboard list) → pick Gboard or Samsung Keyboard as default.",
+                why = "Your keyboard sees everything you type and can read the clipboard, so it can see a copied card number or CVV. Gboard keeps TorchKeep's copies out of its clipboard history. Samsung Keyboard and most others save them in plain text, and TorchKeep can't delete them from there.",
+                steps = "Switch to Gboard: Settings → System → Keyboard (or General management → Keyboard list) → pick Gboard as default. Or, after pasting, delete the copy from your keyboard's clipboard.",
                 apps = apps, trusted = trusted,
                 onChanged = { refresh++ }, onToast = onToast,
             )
             item {
                 Text(
-                    "Other apps can't read the clipboard in the background (Android blocks it), and TorchKeep wipes copied numbers after 45 seconds.",
+                    "Other apps can't read the clipboard in the background (Android blocks it), and TorchKeep wipes copied numbers after 45 seconds. A keyboard's own clipboard history is separate: only you can clear it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
