@@ -249,11 +249,12 @@ fun VaultApp(
                         CreditEditScreen(
                             existing = existing,
                             takenNumbers = taken,
+                            savedHolders = data.savedHolders,
                             onBack = ::close,
-                            onSave = { card ->
+                            onSave = { card, saveHolder ->
                                 if (here == stack) {
                                     val isNew = data.creditCards.none { it.id == card.id }
-                                    repo.upsertCredit(card)
+                                    repo.upsertCredit(card, saveHolder)
                                     if (isNew) { tab = Tab.CREDIT; newCardId = card.id }
                                     close(); toast("Card saved")
                                 }
@@ -394,7 +395,17 @@ private fun HomeScreen(
         topBar = {
           Column {
             VaultTopBar(
-                title = { Text("TorchKeep", style = MaterialTheme.typography.headlineSmall) },
+                title = {
+                    val total = data.creditCards.size + data.giftCards.size
+                    CapTextScale(1.15f) { Column {
+                        Text("TorchKeep", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
+                        Text(
+                            if (total == 1) "1 card stored" else "$total cards stored",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        )
+                    } }
+                },
                 actions = {
                     IconButton(onClick = { scope.launch { ripple.change { look.toggle(systemDark) } } }) {
                         Crossfade(dark, animationSpec = Motion.std(200), label = "theme") { d ->
@@ -473,7 +484,7 @@ private fun HomeScreen(
                 )
                 NavigationBarItem(
                     selected = tab == Tab.CREDIT, onClick = { onTab(Tab.CREDIT) }, colors = itemColors,
-                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Credit cards") },
+                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Bank cards") },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.GIFT, onClick = { onTab(Tab.GIFT) }, colors = itemColors,
@@ -488,6 +499,7 @@ private fun HomeScreen(
                 data.creditCards, pad, onAddCredit, onOpenCredit,
                 onTogglePin = { repo.upsertCredit(it.copy(pinned = !it.pinned)) },
                 onReorder = { repo.reorderCredit(it) },
+                onExternalLaunch = onExternalLaunch,
                 newCardId = newCardId, onNewCardShown = onNewCardShown,
             )
         }
@@ -606,7 +618,7 @@ private fun HomeScreen(
                         importUri = null
                         onToast(
                             if (cc + gc == 0) "Nothing new in this backup. Every card is already here."
-                            else "Imported $cc credit card${if (cc == 1) "" else "s"} and $gc gift card${if (gc == 1) "" else "s"}",
+                            else "Imported $cc bank card${if (cc == 1) "" else "s"} and $gc gift card${if (gc == 1) "" else "s"}",
                         )
                     }.onFailure { e ->
                         if (e !is BackupCrypto.WrongPassphraseException && e !is BackupCrypto.NotABackupException) ErrorLog.record(ctx, "Import backup", e)
