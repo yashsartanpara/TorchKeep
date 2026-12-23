@@ -172,6 +172,21 @@ First release of TorchKeep: an offline, encrypted vault for your credit cards an
 
 ## Release history
 
+**1.2.1** (versionCode 34, `../TorchKeep-1.2.1-build34-play.aab`), release name `1.2.1`, notes:
+```
+<en-IN>
+• Redeem gift cards: code and PIN in a notification, Next for several
+• Mark a gift card used from the list
+• Reads spaced codes (Flipkart), Google Play and Amazon Shopping Vouchers
+• Mixed-brand pastes: each card gets its brand
+• One code pasted: a simple single card form
+• Warns if your keyboard (like Samsung) keeps copied numbers
+• Backup export and card sharing ask for your fingerprint again
+• Typed CVV cleared on lock; scanner logging off
+Security audit: github.com/yashsartanpara/TorchKeep
+</en-IN>
+```
+
 **1.2.0** (versionCode 32, `../TorchKeep-1.2.0-build32-play.aab`), release name `1.2.0`, notes:
 ```
 <en-IN>
