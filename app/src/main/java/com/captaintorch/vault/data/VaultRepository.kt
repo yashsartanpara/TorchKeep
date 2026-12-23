@@ -70,7 +70,8 @@ class VaultRepository(context: Context) {
         Reminders.sync(appContext, next)
     }
 
-    fun upsertCredit(card: CreditCard) = update { v ->
+    fun upsertCredit(card: CreditCard, saveHolder: Boolean? = null) = update { current ->
+        val v = saveHolder?.let { current.withSavedHolder(card.holder, it) } ?: current
         val exists = v.creditCards.any { it.id == card.id }
         v.copy(creditCards = if (exists) v.creditCards.map { if (it.id == card.id) card else it } else v.creditCards + card)
     }
@@ -104,7 +105,7 @@ class VaultRepository(context: Context) {
     /** Re-reads the gift reminder defaults after they change in settings. */
     fun resyncReminders() = Reminders.sync(appContext, _data.value)
 
-    fun plainJsonForBackup(): ByteArray = VaultJson.encode(_data.value).toByteArray(Charsets.UTF_8)
+    fun plainJsonForBackup(): ByteArray = VaultJson.encodeBackup(_data.value).toByteArray(Charsets.UTF_8)
 
     /** Irreversible: deletes the encrypted files and the hardware key. */
     fun wipeAll() {

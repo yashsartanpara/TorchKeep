@@ -1,5 +1,6 @@
 package com.captaintorch.vault.ui
 
+import com.captaintorch.vault.data.CreditCard
 import com.captaintorch.vault.security.AutoLock
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -116,6 +117,14 @@ object Fmt {
         n.length == 15 && n.all(Char::isDigit) -> "${n.take(4)} ${n.substring(4, 10)} ${n.substring(10)}"
         else -> n.chunked(4).joinToString(" ")
     }
+
+    fun cardDetails(card: CreditCard, includeCvv: Boolean = false): String = listOfNotNull(
+        "Card name: ${card.title}",
+        "Card number: ${cardNumber(card.number)}",
+        card.expiryText?.let { "Expiry: $it" },
+        card.cvv.takeIf { includeCvv && it.isNotBlank() }?.let { "CVV: $it" },
+        card.holder.takeIf { it.isNotBlank() }?.let { "Cardholder: $it" },
+    ).joinToString("\n")
 
     fun maskedNumber(n: String): String = "•••• " + n.takeLast(4)
 }

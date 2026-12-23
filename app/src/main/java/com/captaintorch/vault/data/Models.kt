@@ -45,6 +45,8 @@ fun luhnValid(number: String): Boolean {
     return sum % 10 == 0
 }
 
+enum class CardType(val label: String) { CREDIT("Credit"), DEBIT("Debit") }
+
 data class CreditCard(
     val id: String = UUID.randomUUID().toString(),
     val bank: String = "",
@@ -69,12 +71,14 @@ data class CreditCard(
     val dueAfterBill: Int? = null,
     /** Time of day for reminders, in minutes after midnight. */
     val remindAt: Int = DEFAULT_REMIND_AT,
+    val type: CardType = CardType.CREDIT,
 ) {
     val dueFromBill: Boolean get() = billDay != null && dueAfterBill != null
-    val hasDue: Boolean get() = dueFromBill || dueDay != null
+    val hasDue: Boolean get() = type == CardType.CREDIT && (dueFromBill || dueDay != null)
 
     /** Next payment due date on or after [today]. */
     fun nextDue(today: LocalDate = LocalDate.now()): LocalDate? {
+        if (!hasDue) return null
         fun inMonth(m: LocalDate, d: Int) = m.withDayOfMonth(minOf(d, m.lengthOfMonth()))
         val first = today.withDayOfMonth(1)
         if (billDay != null && dueAfterBill != null) {
@@ -172,7 +176,15 @@ fun GiftCard.status(today: LocalDate = LocalDate.now()): GiftStatus = when {
 data class VaultData(
     val creditCards: List<CreditCard> = emptyList(),
     val giftCards: List<GiftCard> = emptyList(),
+    val savedHolders: List<String> = emptyList(),
 ) {
+    fun withSavedHolder(holder: String, save: Boolean): VaultData {
+        val name = holder.trim()
+        if (name.isEmpty()) return this
+        val others = savedHolders.filterNot { it.equals(name, ignoreCase = true) }
+        return copy(savedHolders = if (save) listOf(name) + others else others)
+    }
+
     /** Adds items from [other] whose card number is not already present. Returns merged data and counts added. */
     fun mergeFrom(other: VaultData): Triple<VaultData, Int, Int> {
         val ccNums = creditCards.map { it.number }.toHashSet()
@@ -186,12 +198,17 @@ data class VaultData(
 object VaultJson {
     private const val VERSION = 1
 
+    /** Name suggestions belong only to this device. The cards retain their own holder fields. */
+    fun encodeBackup(v: VaultData): String = encode(v.copy(savedHolders = emptyList()))
+
     fun encode(v: VaultData): String = JSONObject().apply {
         put("version", VERSION)
+        if (v.savedHolders.isNotEmpty()) put("savedHolders", JSONArray(v.savedHolders))
         put("creditCards", JSONArray().apply {
             v.creditCards.forEach { c ->
                 put(JSONObject().apply {
                     put("id", c.id); put("bank", c.bank); put("name", c.name); put("holder", c.holder)
+                    put("type", c.type.name)
                     put("number", c.number); c.expMonth?.let { put("expMonth", it) }; c.expYear?.let { put("expYear", it) }
                     put("cvv", c.cvv); put("notes", c.notes); put("addedAt", c.addedAt)
                     c.networkChoice?.let { put("network", it.name) }
@@ -231,13 +248,17 @@ object VaultJson {
         val o = JSONObject(s)
         val cc = o.optJSONArray("creditCards") ?: JSONArray()
         val gc = o.optJSONArray("giftCards") ?: JSONArray()
+        val holders = o.optJSONArray("savedHolders") ?: JSONArray()
         return VaultData(
+            savedHolders = (0 until holders.length()).map { holders.optString(it).trim() }
+                .filter { it.isNotBlank() }.distinctBy { it.lowercase() },
             creditCards = (0 until cc.length()).map { i ->
                 val c = cc.getJSONObject(i)
                 CreditCard(
                     id = c.optString("id").ifEmpty { UUID.randomUUID().toString() },
                     bank = c.optString("bank"), name = c.optString("name"), holder = c.optString("holder"),
                     number = c.getString("number"),
+                    type = CardType.entries.find { it.name == c.optString("type") } ?: CardType.CREDIT,
                     expMonth = if (c.has("expMonth")) c.getInt("expMonth") else null,
                     expYear = if (c.has("expYear")) c.getInt("expYear") else null,
                     cvv = c.optString("cvv"), notes = c.optString("notes"), addedAt = c.optLong("addedAt"),
