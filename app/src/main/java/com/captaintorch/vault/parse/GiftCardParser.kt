@@ -8,6 +8,8 @@ data class ParsedCard(
     val pin: String?,
     val amount: Double? = null,
     val expiry: LocalDate? = null,
+    /** Set only when one paste holds codes from two or more brands; otherwise [ParseResult.brand] covers all. */
+    val brand: String? = null,
 )
 
 data class ParseResult(val cards: List<ParsedCard>, val brand: String?)
@@ -24,6 +26,12 @@ object GiftCardParser {
     private val STRUCT_RE = Regex("""([A-Z0-9]{16})[^0-9\n]{0,60}?$PIN_KW[^0-9\n]{0,30}?(\d{6})(?!\d)""", IC)
     private val CARD_RE = Regex("""(?<![A-Z0-9])([A-Z0-9]{16})(?![A-Z0-9])""", IC)
     private val DASHED_RE = Regex("""(?<![A-Za-z0-9-])([A-Z0-9]{4}-[A-Z0-9]{6}-[A-Z0-9]{4,5})(?![A-Za-z0-9-])""")
+    /** Codes printed in groups: "6001 2200 1234 5678" (Flipkart, Pine Labs), Google Play's 4 or 5 groups of 4. */
+    private val GROUPED_RE = Regex("""(?<![A-Za-z0-9-])([A-Z0-9]{4}(?:( |-)[A-Z0-9]{4})(?:\2[A-Z0-9]{4}){2,3})(?![A-Za-z0-9-])""", IC)
+    /** "Voucher code: …", "Claim code - …", "Gift card no …": any 10 to 20 character code after such a label. */
+    private val CODE_LABEL = Regex("""(?:voucher|gift ?card|e-?gift|egv|claim|redemption|redeem|promo|gift|card)\s*(?:code|no\.?|number|#)\s*(?:is)?\s*[:\-–]?\s*""", IC)
+    private val CODE_TOKEN = Regex("""[A-Z0-9]+""", IC)
+    private val NOT_CODE = setOf("PIN", "VALID", "VALIDITY", "EXPIRY", "EXPIRES", "EXP", "AMOUNT", "VALUE", "RS", "INR", "AND", "IS", "FOR", "OF", "WORTH", "CODE", "BALANCE")
     private val LABELED_PIN = Regex("""$PIN_KW[^0-9]{0,30}(\d{6})(?!\d)""", IC)
     private val BARE_PIN = Regex("""(?<!\d)(\d{6})(?!\d)""")
     private val PIN_HINT = Regex("""pin|code|pwd|pass""", IC)
@@ -96,6 +104,32 @@ object GiftCardParser {
                 val v = m.groupValues[1]
                 if (v.any(Char::isDigit) && v !in seen) spans += Span(v, li, m.range.first, m.range.last + 1)
             }
+            // Spaced or dashed groups of 4, saved without the gaps
+            for (m in GROUPED_RE.findAll(line)) {
+                val v = m.groupValues[1].replace(" ", "").replace("-", "").uppercase()
+                if (DASHED_RE.matches(m.groupValues[1])) continue
+                if (v.any(Char::isDigit) && v !in seen && !isPinNotCard(v, line, m.range.first)) spans += Span(v, li, m.range.first, m.range.last + 1)
+            }
+            // A labelled code of another length (Amazon Shopping Voucher, Google Play), up to the next word that isn't part of it
+            for (m in CODE_LABEL.findAll(line)) {
+                var end = m.range.last + 1
+                val sb = StringBuilder()
+                var pos = end
+                while (true) {
+                    val t = CODE_TOKEN.matchAt(line, pos) ?: break
+                    val tok = t.value.uppercase()
+                    if (tok in NOT_CODE || sb.length + tok.length > 20) break
+                    sb.append(tok); end = t.range.last + 1
+                    val sep = line.getOrNull(end)
+                    if ((sep == ' ' || sep == '-') && line.getOrNull(end + 1)?.isLetterOrDigit() == true) pos = end + 1 else break
+                }
+                val v = sb.toString()
+                if (v.length in 10..20 && v.any(Char::isDigit) && v.any(Char::isLetter) || v.length == 16 && v.all(Char::isDigit)) {
+                    if (v !in seen && spans.none { it.line == li && it.value.replace("-", "") == v } && !isPinNotCard(v, line, m.range.last + 1)) {
+                        spans += Span(v, li, m.range.last + 1, end)
+                    }
+                }
+            }
         }
         for (s in spans.sortedWith(compareBy({ it.line }, { it.col }))) {
             if (!seen.add(s.value)) continue
@@ -119,6 +153,18 @@ object GiftCardParser {
             val all = lines.mapNotNull { l -> EXP_KW.find(l)?.let { Dates.first(l, it.range.first) } }.toSet()
             if (all.size == 1) cards = cards.map { if (it.expiry == null) it.copy(expiry = all.first()) else it }
         }
+
+        // Several brands in one paste ("Amazon … code, Flipkart … code"): the brand named on a card's own
+        // line or above it (back to the previous card) belongs to it; cards with none take the one before.
+        val sortedHits = hits.sortedBy { it.line }
+        var last: String? = null
+        val perCard = sortedHits.map { h ->
+            val found = brandInLine(mask(lines[h.line], listOfNotNull(h.value, h.pin)))
+                ?: (h.line - 1 downTo maxOf(h.line - 6, 0)).asSequence().takeWhile { it !in cardLines }
+                    .firstNotNullOfOrNull { brandInLine(lines[it]) }
+            (found ?: last).also { last = it }
+        }
+        if (perCard.filterNotNull().distinct().size >= 2) cards = cards.mapIndexed { i, c -> c.copy(brand = perCard[i]) }
 
         val brand = detectBrand(text) ?: if (hits.any { '-' in it.value }) "Amazon" else null
         return ParseResult(cards, brand)
@@ -180,6 +226,10 @@ object GiftCardParser {
         if (sameLine && !ORDER_KW.containsMatchIn(line)) return Dates.first(line)
         return null
     }
+
+    /** The brand named first on this line, if any. */
+    private fun brandInLine(line: String): String? =
+        BRANDS.mapNotNull { (name, re) -> re.find(line)?.let { name to it.range.first } }.minByOrNull { it.second }?.first
 
     private fun detectBrand(text: String): String? =
         BRANDS.map { (name, re) -> name to re.findAll(text).count() }

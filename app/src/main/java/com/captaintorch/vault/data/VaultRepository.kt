@@ -109,6 +109,7 @@ class VaultRepository(context: Context) {
     /** Irreversible: deletes the encrypted files and the hardware key. */
     fun wipeAll() {
         PaySession.end(appContext)
+        com.captaintorch.vault.pay.RedeemSession.end(appContext)
         oldArtDir.deleteRecursively()
         Reminders.clear(appContext)
         dataFile.delete()

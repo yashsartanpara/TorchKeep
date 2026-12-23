@@ -62,6 +62,7 @@
         <receiver android:name=".reminder.ReminderReceiver" android:exported="false" />
         <!-- Copy buttons of the "Pay" notification (PaySession) -->
         <receiver android:name=".pay.PayCopyReceiver" android:exported="false" />
+        <receiver android:name=".pay.RedeemCopyReceiver" android:exported="false" />
         <!-- Clears copied card details even if Android closed the app in the meantime -->
         <receiver android:name=".ui.ClipClearReceiver" android:exported="false" />
         <receiver android:name=".reminder.RescheduleReceiver" android:exported="true">

@@ -20,7 +20,7 @@ class GiftCardParserTest {
     }
 
     @Test fun pinOnNextLine() {
-        val r = GiftCardParser.parse("5010 1000 1234 5678 is not 16 contiguous\nCard: ABCD1234EFGH5678\nPIN: 654321")
+        val r = GiftCardParser.parse("Ref 5010 1000 12 is not a card\nCard: ABCD1234EFGH5678\nPIN: 654321")
         assertEquals("ABCD1234EFGH5678", r.cards.single().cardNumber)
         assertEquals("654321", r.cards.single().pin)
     }
@@ -133,5 +133,45 @@ class GiftCardParserTest {
 
     @Test fun plainWordsAreNotCards() {
         assertEquals(0, GiftCardParser.parse("responsibilities and CONGRATULATIONS").cards.size)
+    }
+
+    @Test fun mixedBrandsGetOneEach() {
+        val r = GiftCardParser.parse(
+            """
+            Amazon Pay Gift Card
+            Code: AMZN1234ABCD5678 PIN: 111111
+            Code: AMZN9999ABCD0000 PIN: 222222
+
+            Flipkart E-Gift Voucher Rs 500
+            Card: FKRT1234ABCD5678 PIN: 333333
+            Myntra | MYNT1234ABCD5678 | 444444
+            """.trimIndent(),
+        )
+        assertEquals(listOf("Amazon", "Amazon", "Flipkart", "Myntra"), r.cards.map { it.brand })
+    }
+
+    @Test fun spacedFlipkartNumber() {
+        val r = GiftCardParser.parse("Flipkart Gift Card\nCard Number: 6001 2200 1234 5678\nPIN: 112233\nValue: Rs 1,000")
+        assertEquals("6001220012345678", r.cards.single().cardNumber)
+        assertEquals("112233", r.cards.single().pin)
+        assertEquals(1000.0, r.cards.single().amount!!, 0.0)
+    }
+
+    @Test fun googlePlayCodes() {
+        val r = GiftCardParser.parse("Google Play gift code\nCode: 7HKD 2MQX 9TZB 4WPL\nCode: ABCD-1234-EFGH-5678-JKLM")
+        assertEquals(listOf("7HKD2MQX9TZB4WPL", "ABCD1234EFGH5678JKLM"), r.cards.map { it.cardNumber })
+        assertEquals("Google Play", r.brand)
+    }
+
+    @Test fun amazonShoppingVoucherCode() {
+        val r = GiftCardParser.parse("Amazon Shopping Voucher worth Rs 500\nVoucher Code: AQ3FPYQN2QZD6H\nValid till 31 Dec 2027")
+        assertEquals("AQ3FPYQN2QZD6H", r.cards.single().cardNumber)
+        assertEquals("Amazon", r.brand)
+    }
+
+    @Test fun oneBrandLeavesCardsUnbranded() {
+        val r = GiftCardParser.parse("Amazon Gift Card\nCode: AMZN1234ABCD5678 PIN: 111111\nCode: AMZN9999ABCD0000 PIN: 222222")
+        assertEquals("Amazon", r.brand)
+        assertEquals(listOf(null, null), r.cards.map { it.brand })
     }
 }

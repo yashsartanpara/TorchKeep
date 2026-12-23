@@ -4,6 +4,7 @@ package com.captaintorch.vault.ui
 
 import com.captaintorch.vault.diag.ErrorLog
 import android.Manifest
+import com.captaintorch.vault.pay.RedeemSession
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +45,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.CheckCircle as CheckCircleOutline
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Photo
+import androidx.compose.material.icons.rounded.Redeem
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -276,6 +281,31 @@ fun GiftListContent(
 
     fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
 
+    fun toggleUsed(c: GiftCard) {
+        onUpdate(listOf(c.copy(used = !c.used)))
+        onToast(if (c.used) "Marked as not used" else "Marked ${c.brand.ifBlank { "Gift card" }} ${Fmt.maskedNumber(c.cardNumber)} as used")
+    }
+
+    // Redeem: Code / PIN (and Next card) buttons in a private notification, like Pay for credit cards
+    var redeemQueue by remember { mutableStateOf(listOf<GiftCard>()) }
+    fun startRedeem(list: List<GiftCard>) {
+        if (list.isEmpty()) return
+        // The first code goes on the clipboard at once: it's the first box of every redeem page
+        SecureClipboard.copy(ctx, list.first().cardNumber, "Code")
+        onToast(
+            when {
+                !RedeemSession.start(ctx, list) -> "Code copied. Turn on TorchKeep notifications in Android settings to get the PIN there too."
+                list.size == 1 -> "Code copied. Pull down the notification shade for the PIN."
+                else -> "First code copied. The notification has PIN and Next card for all ${list.size}."
+            },
+        )
+    }
+    val redeemPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startRedeem(redeemQueue) }
+    fun redeem(list: List<GiftCard>) {
+        redeemQueue = list
+        if (RedeemSession.hasPermission(ctx)) startRedeem(list) else redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     Box(Modifier.fillMaxSize().padding(pad)) {
         LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)) {
             item(key = "hero") {
@@ -414,6 +444,7 @@ fun GiftListContent(
                                     StatusText(c)
                                 }
                                 c.balance?.let { Spacer(Modifier.width(8.dp)); Text(Fmt.money(it), style = MaterialTheme.typography.titleMedium) }
+                                if (!selecting) UsedIcon(c.used) { toggleUsed(c) }
                             }
                         } else {
                             Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -430,8 +461,11 @@ fun GiftListContent(
                             FitRow(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), spacing = 6.dp, lastAtEnd = true) {
                                 CopyButton("Number") { SecureClipboard.copy(ctx, c.cardNumber, "Card number") }
                                 CopyButton("PIN", enabled = c.pin.isNotEmpty()) { SecureClipboard.copy(ctx, c.pin, "PIN") }
-                                CopyButton("All") { SecureClipboard.copy(ctx, c.cardPinLine(), "Card and PIN") }
-                                PinButton(c.pinned) { onTogglePin(c) }
+                                CopyButton("Redeem", icon = Icons.Rounded.Redeem) { redeem(listOf(c)) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    UsedButton(c.used) { toggleUsed(c) }
+                                    PinButton(c.pinned) { onTogglePin(c) }
+                                }
                             }
                         }
                     }
@@ -452,6 +486,12 @@ fun GiftListContent(
                         SecureClipboard.copy(ctx, chosen.joinToString("\n") { it.cardPinLine() }, "${chosen.size} gift card${if (chosen.size == 1) "" else "s"}")
                         selected = emptySet()
                     }) { Icon(Icons.Rounded.ContentCopy, "Copy codes and PINs") }
+                    IconButton(onClick = {
+                        // In the order they're shown, so "Next card" walks down the list
+                        val order = groups.flatMap { it.second }.map { it.id }.distinct()
+                        redeem(chosen.sortedBy { order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } })
+                        selected = emptySet()
+                    }) { Icon(Icons.Rounded.Redeem, "Redeem in a notification") }
                     IconButton(onClick = {
                         onUpdate(chosen.map { it.copy(used = true) })
                         onToast("Marked ${chosen.size} as used")
@@ -489,6 +529,36 @@ fun GiftListContent(
     ) { Text("They will be removed from this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
     GiftRemindersDialog(showReminders, { showReminders = false }, onRemindersChanged, onExternalLaunch)
+}
+
+/** Card view: marks a gift card used (filled) or not used, styled like the pin button next to it. */
+@Composable
+private fun UsedButton(used: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(if (used) cs.primary else LocalVaultExtras.current.fill)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (used) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+            if (used) "Mark as not used" else "Mark as used",
+            Modifier.size(18.dp), tint = if (used) cs.onPrimary else cs.onSurface,
+        )
+    }
+}
+
+/** Compact view: the same toggle as a plain icon at the end of the row. */
+@Composable
+private fun UsedIcon(used: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.padding(start = 4.dp).size(36.dp)) {
+        Icon(
+            if (used) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
+            if (used) "Mark as not used" else "Mark as used",
+            Modifier.size(20.dp),
+            tint = if (used) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 // ── Reminder settings ────────────────────────────────────────────────────────
@@ -553,7 +623,7 @@ private fun GiftRemindersDialog(open: Boolean, onDismiss: () -> Unit, onChanged:
 
 // ── Adding: paste, share or scan ─────────────────────────────────────────────
 
-private data class Draft(val selected: Boolean, val pin: String, val amount: String, val expiry: LocalDate?)
+private data class Draft(val selected: Boolean, val pin: String, val amount: String, val expiry: LocalDate?, val brand: String? = null)
 
 @Composable
 fun GiftPasteScreen(
@@ -591,7 +661,13 @@ fun GiftPasteScreen(
     )
 
     val discountPct = discount.replace("%", "").trim().toDoubleOrNull()?.takeIf { it > 0 && it < 100 }
-    val selectedCount = result.cards.count { draftOf(it).selected }
+    // One code: a single gift card form (no "applies to all", no checkbox)
+    val single = result.cards.size == 1
+    val singleDup = single && com.captaintorch.vault.security.NumberKeys.of(result.cards[0].cardNumber) in existingNumbers
+    val selectedCount = if (single) 1 else result.cards.count { draftOf(it).selected }
+    // Codes from several brands in one paste: each card gets its own brand
+    val mixed = result.cards.mapNotNull { it.brand }.distinct().size >= 2
+    fun cardBrand(p: ParsedCard) = draftOf(p).brand ?: p.brand.orEmpty()
 
     // Photo scan: text and barcodes read on the phone, then parsed like a paste
     fun runScan(uri: Uri, temp: File?) {
@@ -640,8 +716,8 @@ fun GiftPasteScreen(
                         val cards = result.cards.mapNotNull { p ->
                             val d = draftOf(p)
                             val amount = Fmt.parseAmount(d.amount) ?: Fmt.parseAmount(batchAmount)
-                            if (!d.selected) null else GiftCard(
-                                brand = brand.trim().ifBlank { "Gift card" },
+                            if (!d.selected && !single) null else GiftCard(
+                                brand = (if (mixed) cardBrand(p).trim() else "").ifBlank { brand.trim() }.ifBlank { "Gift card" },
                                 cardNumber = p.cardNumber,
                                 pin = d.pin.trim(),
                                 amount = amount,
@@ -655,11 +731,44 @@ fun GiftPasteScreen(
                         onSave(cards)
                     },
                     enabled = selectedCount > 0,
-                    label = "Save $selectedCount card${if (selectedCount == 1) "" else "s"}",
+                    label = when {
+                        singleDup -> "Save anyway"
+                        single -> "Save gift card"
+                        else -> "Save $selectedCount card${if (selectedCount == 1) "" else "s"}"
+                    },
                 )
             }
         },
     ) { pad ->
+    /** Purchase details and note: shared by the single-card form and the "applies to all" panel. */
+    @Composable
+    fun PurchaseAndNote() {
+                Text("Purchase (optional, for your savings total)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SuggestField(
+                    boughtFrom, { boughtFrom = it }, "Bought from",
+                    GiftBrands.sellers.filter { boughtFrom.isBlank() || it.contains(boughtFrom.trim(), true) }.map { Suggestion(it) },
+                    { boughtFrom = it.label }, Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VaultField(
+                        discount, { discount = it.take(6) }, label = { Text("Discount %") }, singleLine = true,
+                        modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = discount.isNotBlank() && discountPct == null,
+                    )
+                    Box(Modifier.weight(1.4f)) {
+                        SuggestField(
+                            paidWith, { paidWith = it }, "Paid with",
+                            creditTitles.filter { paidWith.isBlank() || it.contains(paidWith.trim(), true) }.map { Suggestion(it) },
+                            { paidWith = it.label }, Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                VaultField(
+                    notes, { notes = it }, label = { Text("Note") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+    }
+
         LazyColumn(
             Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
@@ -700,13 +809,51 @@ fun GiftPasteScreen(
                 }
             }
 
-            if (result.cards.isNotEmpty()) {
+            if (single) {
+                val p = result.cards[0]
+                item(key = "single") {
+                    val d = draftOf(p)
+                    Panel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                BrandTile(brand.ifBlank { "Gift card" }, 36.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Gift card found", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(Fmt.cardNumber(p.cardNumber), style = MaterialTheme.typography.titleMedium)
+                                    if (singleDup) Text("Already in your vault", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            SuggestField(
+                                brand, { brand = it; brandTouched = true }, "Brand",
+                                GiftBrands.suggestions(brand, ownBrands).map { Suggestion(it) },
+                                { brand = it.label; brandTouched = true }, Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                VaultField(
+                                    d.pin, { drafts[p.cardNumber] = d.copy(pin = it.trim()) },
+                                    label = { Text(if (d.pin.isEmpty()) "PIN (not found)" else "PIN") },
+                                    singleLine = true, modifier = Modifier.weight(1f),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                )
+                                VaultField(
+                                    d.amount, { drafts[p.cardNumber] = d.copy(amount = it) },
+                                    label = { Text("Amount ₹") }, singleLine = true, modifier = Modifier.weight(1f),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                )
+                            }
+                            ExpiryPickerField(d.expiry, { drafts[p.cardNumber] = d.copy(expiry = it) }, "Expiry")
+                            PurchaseAndNote()
+                        }
+                    }
+                }
+            } else if (result.cards.isNotEmpty()) {
                 item {
                     Panel(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Applies to all cards", style = MaterialTheme.typography.titleSmall)
                             SuggestField(
-                                brand, { brand = it; brandTouched = true }, "Brand",
+                                brand, { brand = it; brandTouched = true }, if (mixed) "Brand (cards without one)" else "Brand",
                                 GiftBrands.suggestions(brand, ownBrands).map { Suggestion(it) },
                                 { brand = it.label; brandTouched = true }, Modifier.fillMaxWidth(),
                             )
@@ -716,35 +863,17 @@ fun GiftPasteScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             )
                             ExpiryPickerField(batchExpiry, { batchExpiry = it }, "Expiry (fills empty ones)")
-                            Text("Purchase (optional, for your savings total)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SuggestField(
-                                boughtFrom, { boughtFrom = it }, "Bought from",
-                                GiftBrands.sellers.filter { boughtFrom.isBlank() || it.contains(boughtFrom.trim(), true) }.map { Suggestion(it) },
-                                { boughtFrom = it.label }, Modifier.fillMaxWidth(),
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                VaultField(
-                                    discount, { discount = it.take(6) }, label = { Text("Discount %") }, singleLine = true,
-                                    modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    isError = discount.isNotBlank() && discountPct == null,
-                                )
-                                Box(Modifier.weight(1.4f)) {
-                                    SuggestField(
-                                        paidWith, { paidWith = it }, "Paid with",
-                                        creditTitles.filter { paidWith.isBlank() || it.contains(paidWith.trim(), true) }.map { Suggestion(it) },
-                                        { paidWith = it.label }, Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                            VaultField(
-                                notes, { notes = it }, label = { Text("Note") },
-                                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            )
+                            PurchaseAndNote()
                         }
                     }
                     Text(
                         "${result.cards.size} card${if (result.cards.size == 1) "" else "s"} found",
                         style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp),
+                    )
+                    if (mixed) Text(
+                        result.cards.groupingBy { cardBrand(it).ifBlank { brand.ifBlank { "No brand" } } }.eachCount()
+                            .entries.joinToString(" · ") { (b, n) -> "$b $n" },
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 items(result.cards, key = { it.cardNumber }) { p ->
@@ -754,10 +883,19 @@ fun GiftPasteScreen(
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(d.selected, { drafts[p.cardNumber] = d.copy(selected = it) })
+                                if (mixed) { BrandTile(cardBrand(p).ifBlank { brand }, 32.dp); Spacer(Modifier.width(10.dp)) }
                                 Column(Modifier.weight(1f)) {
                                     Text(Fmt.cardNumber(p.cardNumber), style = MaterialTheme.typography.titleMedium)
                                     if (dup) Text("Already in your vault", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                                 }
+                            }
+                            if (mixed) {
+                                val b = cardBrand(p)
+                                SuggestField(
+                                    b, { drafts[p.cardNumber] = d.copy(brand = it) }, "Brand",
+                                    GiftBrands.suggestions(b, ownBrands).map { Suggestion(it) },
+                                    { drafts[p.cardNumber] = d.copy(brand = it.label) }, Modifier.fillMaxWidth(),
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 VaultField(
@@ -875,6 +1013,8 @@ fun GiftDetailScreen(
             brandInfo?.redeemUrl?.let { url ->
                 if (canSpend) TextButton(onClick = {
                     SecureClipboard.copy(ctx, card.cardNumber, "Code")
+                    // PIN (when there is one) waits in a notification, so there's no coming back for it
+                    if (card.pin.isNotEmpty() && RedeemSession.hasPermission(ctx)) RedeemSession.start(ctx, listOf(card))
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onSuccess { onExternalLaunch() }
                 }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp))

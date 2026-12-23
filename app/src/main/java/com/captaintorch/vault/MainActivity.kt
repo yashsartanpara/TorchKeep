@@ -144,6 +144,7 @@ class MainActivity : FragmentActivity() {
                                     onSharedConsumed = { sharedText = null },
                                     onLock = {
                                         com.captaintorch.vault.pay.PaySession.end(this@MainActivity)
+                                        com.captaintorch.vault.pay.RedeemSession.end(this@MainActivity)
                                         lock(keepDraft = false)
                                     },
                                     onExternalLaunch = { externalPending = true },
