@@ -408,12 +408,6 @@ fun CreditListContent(
     newCardId: String? = null,
     onNewCardShown: () -> Unit = {},
 ) {
-    var shareId by remember { mutableStateOf<String?>(null) }
-    shareId?.let { id ->
-        cards.find { it.id == id }?.let { card ->
-            CardShareDialog(card, onExternalLaunch, copyByDefault = true) { shareId = null }
-        }
-    }
     // Old layout: 16dp list padding + 86% of the rest, so each side gap was 16 + 7% of (W - 32).
     // Now the gap is half that, while the tile keeps its old height.
     val screenW = LocalConfiguration.current.screenWidthDp.dp
@@ -681,7 +675,6 @@ fun CreditListContent(
                         val dragging = reorder.draggingId == c.id
                         val entering = c.id == newCardId && animatedFor != c.id
                         // A hold then a drag lifts the card; the click is skipped while a card is lifted.
-                        val share = { shareId = c.id }
                         val open = { if (reorder.draggingId == null) onOpen(c.id) }
                         // Stack view: the last card of a section always shows in full (nothing covers it).
                         val opened = c.id == expandedId
@@ -725,7 +718,7 @@ fun CreditListContent(
                                     }
                                 } else Modifier,
                             )
-                        if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onShare = share, onTogglePin = { onTogglePin(c) }) }
+                        if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onTogglePin = { onTogglePin(c) }) }
                         // Stack view: the item reports only the top band as its height and lets the rest of
                         // the card hang below, under the next card. Tapping a band opens that card out.
                         else if (stack) Box(
@@ -747,7 +740,7 @@ fun CreditListContent(
                                 )
                                 if (opened || c.id == lastId) {
                                     dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                    QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
+                                    QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
                                 }
                             }
                         }
@@ -760,7 +753,7 @@ fun CreditListContent(
                                     sheen = if (entering) ({ shine.value }) else null,
                                 )
                                 dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
+                                QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
                             }
                         }
                     }
@@ -957,7 +950,7 @@ internal fun FitRow(modifier: Modifier = Modifier, spacing: Dp, lastAtEnd: Boole
 }
 
 @Composable
-private fun QuickCopyRow(card: CreditCard, onShare: () -> Unit, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
+private fun QuickCopyRow(card: CreditCard, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val exp = card.expiryText
     fun startPay() {
@@ -978,13 +971,6 @@ private fun QuickCopyRow(card: CreditCard, onShare: () -> Unit, modifier: Modifi
         // Pay: copy buttons in a private notification, so the app needn't be reopened per field.
         CopyButton("Pay", icon = Icons.Rounded.ShoppingCartCheckout) {
             if (PaySession.hasPermission(ctx)) startPay() else notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(LocalVaultExtras.current.fill)
-                .clickable(onClick = onShare),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Share, "Share card ending ${card.last4}", Modifier.size(18.dp))
         }
         onTogglePin?.let { PinButton(card.pinned, it) }
     }
@@ -1056,7 +1042,7 @@ internal fun <T> Swap(state: T, modifier: Modifier = Modifier, align: Alignment 
 
 /** One-line row for the compact view: mini card swatch, name, masked number, expiry. */
 @Composable
-private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onShare: () -> Unit, onTogglePin: () -> Unit) {
+private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: () -> Unit) {
     Panel(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1094,7 +1080,7 @@ private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onShare: () ->
                 }
             }
         }
-        QuickCopyRow(card, onShare = onShare, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
+        QuickCopyRow(card, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
     }
 }
 
