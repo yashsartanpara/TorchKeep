@@ -40,6 +40,7 @@ object CardTextParser {
             .flatMap { d -> candidates(d) }
             .filter { it.length in 13..19 && luhnValid(it) }
             .maxByOrNull { it.length }
+            ?: splitNumber(lines)
 
         // Expiry: of all MM/YY on the card, the latest plausible one (the first is usually "valid from").
         val expiries = EXPIRY.findAll(text).mapNotNull { m ->
@@ -55,6 +56,36 @@ object CardTextParser {
             .maxByOrNull { it.length }
 
         return ScannedCard(number, expiry?.first, expiry?.second, holder)
+    }
+
+    /** Bracket lines and borders printed around the digits, which OCR reads as | [ ! l I. */
+    private val GROUP_NOISE = Regex("""[|\[\]!lI:;.,'"()]""")
+
+    /**
+     * Numbers printed over two lines ("5363 0320" above "9196 7763", YES Bank backs): 4-digit groups from
+     * lines that hold nothing but digits, joined in reading order. A bracket read as a leading or trailing
+     * "1" is tried both ways. Only an answer that is the one Luhn-valid number with a known network is kept.
+     */
+    private fun splitNumber(lines: List<String>): String? {
+        val groups = mutableListOf<List<String>>()
+        for (l in lines) {
+            if (EXPIRY.containsMatchIn(l)) continue
+            val clean = GROUP_NOISE.replace(l, " ").trim()
+            if (clean.isEmpty() || !clean.all { it.isDigit() || it == ' ' || it == '-' }) continue
+            for (g in clean.split(' ', '-').filter { it.isNotEmpty() }) when (g.length) {
+                4 -> groups += listOf(g)
+                5 -> groups += listOf(g.drop(1), g.dropLast(1))
+                8 -> { groups += listOf(g.take(4)); groups += listOf(g.drop(4)) }
+            }
+        }
+        if (groups.size !in 4..8) return null
+        val found = HashSet<String>()
+        for (i in 0..groups.size - 4) {
+            var joins = listOf("")
+            for (variants in groups.subList(i, i + 4)) joins = joins.flatMap { j -> variants.map { j + it } }
+            found += joins.filter { luhnValid(it) && Network.detect(it) != Network.UNKNOWN }
+        }
+        return found.singleOrNull()
     }
 
     private val CVV_LABELED = Regex("""(?i)(?:cvv2?|cvc2?|cv2|security code)\D{0,5}(\d{3,4})(?!\d)""")

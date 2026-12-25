@@ -174,4 +174,17 @@ class GiftCardParserTest {
         assertEquals("Amazon", r.brand)
         assertEquals(listOf(null, null), r.cards.map { it.brand })
     }
+
+    /** CRED Amazon Pay gift cards forwarded on WhatsApp: the "PIN" is Amazon's claim code. */
+    @Test fun credAmazonPayWhatsApp() {
+        val text = "Date of expiry: 25-12-2027\n\nClaim it whenever you're ready.\n" +
+            "[25/12, 10:00] Papa: *Here's something special for you.* \n\nI've picked out a ₹10000 Amazon Pay gift card for you via CRED.\nHere are the details:\n- Gift card number: 6014880500000011\n- PIN: 11AA-2BBBBB-CC33\n- Date of expiry: 25-12-2027\n\nClaim it whenever you're ready.\n" + "[25/12, 10:00] Papa: *Here's something special for you.* \n\nI've picked out a ₹10000 Amazon Pay gift card for you via CRED.\nHere are the details:\n- Gift card number: 6014880500000022\n- PIN: 44DD-5EEEEE-FF66\n- Date of expiry: 25-12-2027\n\nClaim it whenever you're ready.\n" + "[25/12, 10:00] Papa: *Here's something special for you.* \n\nI've"
+        val r = GiftCardParser.parse(text)
+        assertEquals(listOf("11AA-2BBBBB-CC33", "44DD-5EEEEE-FF66"), r.cards.map { it.cardNumber })
+        assertEquals("Amazon", r.brand)
+        r.cards.forEach {
+            assertEquals(10000.0, it.amount!!, 0.0)
+            assertEquals(LocalDate.of(2027, 12, 25), it.expiry)
+        }
+    }
 }

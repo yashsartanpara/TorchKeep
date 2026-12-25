@@ -56,4 +56,18 @@ class CardTextParserTest {
         val text = "4111111111111111\n12/33"
         assertEquals(null, CardTextParser.cvv(text, CardTextParser.parse(text.lines(), thisYear = 2026).number))
     }
+
+    /** Number printed 2 x 2 inside a bracket graphic (YES Bank backs). */
+    @Test fun numberOnTwoLines() {
+        val c = CardTextParser.parse(listOf("CARD NUMBER", "5555 5555 |", "|5555 4444", "VALID THRU", "CVC", "05/31", "792"), 2026)
+        assertEquals("5555555555554444", c.number)
+        assertEquals(5, c.expMonth)
+        val glued = CardTextParser.parse(listOf("CARD NUMBER", "5555 5555", "15555 4444", "VALID THRU 05/31"), 2026)
+        assertEquals("5555555555554444", glued.number)
+    }
+
+    @Test fun phoneNumbersAreNotJoinedIntoACard() {
+        val c = CardTextParser.parse(listOf("Customer Care 1860 210 1200", "+91 22 4935 0000", "2024", "0001"), 2026)
+        assertEquals(null, c.number)
+    }
 }
