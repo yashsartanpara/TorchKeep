@@ -137,7 +137,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.captaintorch.vault.data.BankBrands
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Checkbox
+import com.captaintorch.vault.data.CardFilter
+import com.captaintorch.vault.data.CardType
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -258,13 +262,21 @@ fun CardTile(
                         Text(card.name, color = fg.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (stackReveal < 1f) Spacer(Modifier.width(64.dp * (1f - stackReveal)))
+                if (stackReveal < 1f) {
+                    Text(
+                        "•• ${card.last4}", color = fg, style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, modifier = Modifier.padding(start = 6.dp).graphicsLayer { alpha = 1f - stackReveal },
+                    )
+                    if (card.network != Network.UNKNOWN) Spacer(Modifier.width(64.dp))
+                }
             }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ChipGlyph()
                 Spacer(Modifier.width(10.dp))
                 ContactlessGlyph(fg)
+                Spacer(Modifier.width(8.dp))
+                Text(card.type.label.uppercase(), color = fg, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.weight(1f))
                 card.expiryText?.let {
                     Column(horizontalAlignment = Alignment.End) {
@@ -390,11 +402,18 @@ fun CreditListContent(
     onAdd: () -> Unit,
     onOpen: (String) -> Unit,
     onTogglePin: (CreditCard) -> Unit,
+    onExternalLaunch: () -> Unit,
     onReorder: (List<String>) -> Unit = {},
     /** A card that was just added: it flies into its place, then the value is cleared. */
     newCardId: String? = null,
     onNewCardShown: () -> Unit = {},
 ) {
+    var shareId by remember { mutableStateOf<String?>(null) }
+    shareId?.let { id ->
+        cards.find { it.id == id }?.let { card ->
+            CardShareDialog(card, onExternalLaunch, copyByDefault = true) { shareId = null }
+        }
+    }
     // Old layout: 16dp list padding + 86% of the rest, so each side gap was 16 + 7% of (W - 32).
     // Now the gap is half that, while the tile keeps its old height.
     val screenW = LocalConfiguration.current.screenWidthDp.dp
@@ -412,7 +431,7 @@ fun CreditListContent(
             ) {
                 Icon(Icons.Rounded.CreditCard, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
-                Text("No credit cards yet", style = MaterialTheme.typography.titleLarge)
+                Text("No bank cards yet", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Save card number, expiry and CVV. Everything stays encrypted on this phone.",
@@ -438,15 +457,18 @@ fun CreditListContent(
             var bankFilter by rememberSaveable { mutableStateOf<String?>(null) }
             if (bankFilter != null && banks.none { it.first == bankFilter }) bankFilter = null
             var collapsed by rememberSaveable { mutableStateOf(listOf<String>()) }
-            // Search by bank, card name or last 4 digits. Kept in memory only (cleared on lock).
+            // Keep queries and holder names out of Android saved state.
             var query by remember { mutableStateOf("") }
-            val q = query.trim().lowercase()
-            fun matches(c: CreditCard): Boolean {
-                if (q.isEmpty()) return true
-                val digits = q.filter(Char::isDigit)
-                if (digits.isNotEmpty() && digits == q.replace(" ", "")) return c.last4.contains(digits)
-                val hay = "${c.bank} ${bankOf(c)} ${c.name} ${c.network.label}".lowercase()
-                return q.split(' ').filter { it.isNotEmpty() }.all { hay.contains(it) || c.last4.contains(it) }
+            var typeFilter by remember { mutableStateOf<CardType?>(null) }
+            var holderFilter by remember { mutableStateOf<String?>(null) }
+            val holders = remember(cards) {
+                cards.map { it.holder.trim() }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+            }
+            LaunchedEffect(holders) {
+                if (holders.none { it.equals(holderFilter, ignoreCase = true) }) holderFilter = null
+            }
+            val filter = remember(query, typeFilter, holderFilter, bankFilter) {
+                CardFilter(query, typeFilter, holderFilter, bankFilter)
             }
 
             val scope = rememberCoroutineScope()
@@ -465,11 +487,12 @@ fun CreditListContent(
                 CardSort.EXPIRY -> compareBy(nullsLast(naturalOrder<Int>())) { c -> c.expYear?.let { y -> y * 12 + (c.expMonth ?: 12) } }
                 CardSort.DUE -> compareBy(nullsLast(naturalOrder<LocalDate>())) { it.nextDue(today) }
             }
-            val shown = cards.filter { (bankFilter == null || bankOf(it) == bankFilter) && matches(it) }.sortedWith(comparator)
+            val shown = cards.filter { filter.matches(it, bankOf(it)) }.sortedWith(comparator)
             val pinned = shown.filter { it.pinned }
             val rest = shown.filterNot { it.pinned }
             // A stack is one pile: splitting it by bank would leave single cards that never overlap.
-            val grouped = sort == CardSort.BANK && bankFilter == null && q.isEmpty() && banks.size >= 2 && !stack
+            val grouped = sort == CardSort.BANK && banks.size >= 2 && !stack &&
+                bankFilter == null && query.isBlank() && typeFilter == null && holderFilter == null
             val pinnedIds = pinned.map { it.id }.toSet()
             reorder.sections = listOf(pinned.map { it.id }, rest.map { it.id })
             reorder.keyOf = { id -> if (id in pinnedIds) "p-$id" else id }
@@ -500,6 +523,8 @@ fun CreditListContent(
                 if (card == null) { onNewCardShown(); return@LaunchedEffect }
                 if (bankFilter != null && bankOf(card) != bankFilter) bankFilter = null
                 query = ""
+                typeFilter = null
+                holderFilter = null
                 collapsed = collapsed - bankOf(card)
                 enter.snapTo(0f)
                 withFrameNanos { }
@@ -563,7 +588,7 @@ fun CreditListContent(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        placeholder = { Text("Search bank, card or last 4 digits", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text("Bank, card, holder or last 4", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         trailingIcon = {
                             if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") }
@@ -572,6 +597,31 @@ fun CreditListContent(
                     )
                 }
                 item(key = "view-toggle") {
+                    var holderMenu by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ChoicePill(typeFilter == null, "All") { typeFilter = null }
+                        CardType.entries.forEach { type ->
+                            ChoicePill(typeFilter == type, type.label) { typeFilter = type }
+                        }
+                        if (holders.any { it.isNotBlank() }) Box {
+                            ChoicePill(holderFilter != null, holderFilter?.ifBlank { "No name" } ?: "Holder ▾") {
+                                holderMenu = true
+                            }
+                            VaultMenu(holderMenu, { holderMenu = false }) {
+                                MenuHeader("Cardholder")
+                                (listOf<String?>(null) + holders).forEach { name ->
+                                    DropdownMenuItem(
+                                        text = { Text(name?.ifBlank { "No name" } ?: "All holders") },
+                                        trailingIcon = { if (holderFilter.equals(name, true)) Icon(Icons.Rounded.Check, null) },
+                                        onClick = { holderFilter = name; holderMenu = false },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     var bankMenu by remember { mutableStateOf(false) }
                     val groupNames = if (grouped) rest.map(::bankOf).distinct() else emptyList()
                     // One row: sort, bank filter and collapse all as icons on the left, views on the right.
@@ -631,6 +681,7 @@ fun CreditListContent(
                         val dragging = reorder.draggingId == c.id
                         val entering = c.id == newCardId && animatedFor != c.id
                         // A hold then a drag lifts the card; the click is skipped while a card is lifted.
+                        val share = { shareId = c.id }
                         val open = { if (reorder.draggingId == null) onOpen(c.id) }
                         // Stack view: the last card of a section always shows in full (nothing covers it).
                         val opened = c.id == expandedId
@@ -674,7 +725,7 @@ fun CreditListContent(
                                     }
                                 } else Modifier,
                             )
-                        if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onTogglePin = { onTogglePin(c) }) }
+                        if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onShare = share, onTogglePin = { onTogglePin(c) }) }
                         // Stack view: the item reports only the top band as its height and lets the rest of
                         // the card hang below, under the next card. Tapping a band opens that card out.
                         else if (stack) Box(
@@ -696,7 +747,7 @@ fun CreditListContent(
                                 )
                                 if (opened || c.id == lastId) {
                                     dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                    QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
+                                    QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
                                 }
                             }
                         }
@@ -709,7 +760,7 @@ fun CreditListContent(
                                     sheen = if (entering) ({ shine.value }) else null,
                                 )
                                 dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
+                                QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
                             }
                         }
                     }
@@ -733,12 +784,16 @@ fun CreditListContent(
                     if (pinned.isNotEmpty() && rest.isNotEmpty()) item(key = "h-others") { SectionHeader("Others", rest.size, Modifier.animateItem()) }
                     cardItems(rest, "")
                 }
-                if (shown.isEmpty() && q.isNotEmpty()) item(key = "no-match") {
-                    Text(
-                        "No card matches \"${query.trim()}\"",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
-                    )
+                if (shown.isEmpty()) item(key = "no-match") {
+                    Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No matching cards", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = {
+                            query = ""
+                            bankFilter = null
+                            typeFilter = null
+                            holderFilter = null
+                        }) { Text("Clear search and filters") }
+                    }
                 }
             }
         }
@@ -901,12 +956,8 @@ internal fun FitRow(modifier: Modifier = Modifier, spacing: Dp, lastAtEnd: Boole
     }
 }
 
-/**
- * Copy buttons sized to their labels that always fit the row: Number, Expiry, CVV, and All
- * (number, expiry and CVV on three lines). Missing fields show as disabled so the layout never shifts.
- */
 @Composable
-private fun QuickCopyRow(card: CreditCard, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
+private fun QuickCopyRow(card: CreditCard, onShare: () -> Unit, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val exp = card.expiryText
     fun startPay() {
@@ -920,13 +971,20 @@ private fun QuickCopyRow(card: CreditCard, modifier: Modifier = Modifier, onTogg
         }
     }
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startPay() }
-    FitRow(modifier, spacing = 6.dp, lastAtEnd = onTogglePin != null) {
+    FitRow(modifier, spacing = 4.dp, lastAtEnd = onTogglePin != null) {
         CopyButton("Number") { SecureClipboard.copy(ctx, card.number, "Card number") }
         CopyButton("Expiry", enabled = exp != null) { exp?.let { SecureClipboard.copy(ctx, it, "Expiry") } }
         CopyButton("CVV", enabled = card.cvv.isNotEmpty()) { SecureClipboard.copy(ctx, card.cvv, "CVV") }
         // Pay: copy buttons in a private notification, so the app needn't be reopened per field.
         CopyButton("Pay", icon = Icons.Rounded.ShoppingCartCheckout) {
             if (PaySession.hasPermission(ctx)) startPay() else notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(LocalVaultExtras.current.fill)
+                .clickable(onClick = onShare),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Share, "Share card ending ${card.last4}", Modifier.size(18.dp))
         }
         onTogglePin?.let { PinButton(card.pinned, it) }
     }
@@ -998,7 +1056,7 @@ internal fun <T> Swap(state: T, modifier: Modifier = Modifier, align: Alignment 
 
 /** One-line row for the compact view: mini card swatch, name, masked number, expiry. */
 @Composable
-private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: () -> Unit) {
+private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onShare: () -> Unit, onTogglePin: () -> Unit) {
     Panel(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1013,7 +1071,7 @@ private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: (
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(card.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${card.type.label} · ${card.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1036,7 +1094,7 @@ private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: (
                 }
             }
         }
-        QuickCopyRow(card, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
+        QuickCopyRow(card, onShare = onShare, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
     }
 }
 
@@ -1098,7 +1156,6 @@ fun CreditDetailScreen(
     onExternalLaunch: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val reauth = com.captaintorch.vault.security.rememberReauth(onExternalLaunch)
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmShare by remember { mutableStateOf(false) }
     var revealTile by remember { mutableStateOf(false) }
@@ -1145,6 +1202,8 @@ fun CreditDetailScreen(
                         }
                         RowDivider()
                     }
+                    FieldRow("Card type", card.type.label)
+                    RowDivider()
                     FieldRow("Network", card.network.label)
                     card.nextDue()?.let { due ->
                         RowDivider()
@@ -1161,48 +1220,7 @@ fun CreditDetailScreen(
     }
 
     // Number, expiry and CVV on 3 lines, sent to the app the user picks. It leaves TorchKeep for good, so ask first.
-    fun sendCard(withCvv: Boolean) {
-        val text = listOfNotNull(
-            Fmt.cardNumber(card.number), card.expiryText, card.cvv.takeIf { withCvv && it.isNotEmpty() },
-        ).joinToString("\n")
-        ctx.startActivity(
-            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share card details"),
-        )
-    }
-    // A fresh fingerprint or screen lock first: the open vault alone isn't enough to send a card out of it.
-    fun share(withCvv: Boolean) {
-        confirmShare = false
-        reauth.confirm("Share card details") { sendCard(withCvv) }
-    }
-    val hasCvv = card.cvv.isNotEmpty()
-    VaultDialog(
-        confirmShare, { confirmShare = false }, "Share card details?",
-        buttons = {
-            TextButton(onClick = { confirmShare = false }) { Text("Cancel") }
-            if (!hasCvv) PrimaryButton(onClick = { share(true) }) { Text("Share") }
-        },
-    ) {
-        Text(
-            "Sends the full card number, expiry" + (if (hasCvv) " and CVV" else "") +
-                " on separate lines to the app you pick. Once shared, it's outside TorchKeep's encryption, " +
-                "so only send it to someone you trust.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (hasCvv) {
-            Spacer(Modifier.height(16.dp))
-            val longest = textWidth("Without CVV", MaterialTheme.typography.labelLarge)
-            val pad = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-            val without = @Composable { m: Modifier -> PrimaryButton(onClick = { share(false) }, modifier = m, contentPadding = pad) { Text("Without CVV", maxLines = 1) } }
-            val with = @Composable { m: Modifier -> SoftButton(onClick = { share(true) }, modifier = m.height(48.dp), contentPadding = pad) { Text("With CVV", maxLines = 1) } }
-            BoxWithConstraints {
-                if ((maxWidth - 8.dp) / 2 - 24.dp >= longest) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    without(Modifier.weight(1f)); with(Modifier.weight(1f))
-                } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    without(Modifier.fillMaxWidth()); with(Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
+    if (confirmShare) CardShareDialog(card, onExternalLaunch, copyByDefault = false) { confirmShare = false }
 
     VaultDialog(
         confirmDelete, { confirmDelete = false }, "Delete this card?",
@@ -1213,6 +1231,69 @@ fun CreditDetailScreen(
     ) { Text("${card.title} ending ${card.last4} will be removed from this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
+
+@Composable
+private fun CardShareDialog(
+    card: CreditCard,
+    onExternalLaunch: () -> Unit,
+    copyByDefault: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val reauth = com.captaintorch.vault.security.rememberReauth(onExternalLaunch)
+    var includeCvv by remember(card.id) { mutableStateOf(false) }
+    var copy by remember(card.id) { mutableStateOf(copyByDefault) }
+
+    fun share(withCvv: Boolean, copyText: Boolean) {
+        onDismiss()
+        // Both destinations require the same fresh hardware-backed check as detail-screen sharing.
+        reauth.confirm("Share card details") {
+            val text = Fmt.cardDetails(card, withCvv)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            if (copyText) SecureClipboard.copy(ctx, text, "Card details")
+            try {
+                ctx.startActivity(Intent.createChooser(send, "Share card details"))
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(ctx, "No app available to share text", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    VaultDialog(
+        true, onDismiss, "Share card ending ${card.last4}?",
+        buttons = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+            PrimaryButton(onClick = { share(includeCvv, copy) }) { Text(if (copy) "Copy and share" else "Share") }
+        },
+    ) {
+        Text(
+            "Shares the full number, card name, expiry and cardholder when available. Android may preview them. TorchKeep can’t erase them from another app.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (card.cvv.isNotBlank()) CardCheckbox("Include CVV", includeCvv) { includeCvv = it }
+        CardCheckbox("Also copy to clipboard", copy) { copy = it }
+        if (copy) Text(
+            "Copied before you pick an app. Clearing after 45 seconds won’t erase keyboard history.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CardCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Spacer(Modifier.width(8.dp))
+        Text(label)
+    }
+}
 
 private val PICKABLE = listOf(
     Network.VISA, Network.MASTERCARD, Network.RUPAY, Network.AMEX,
@@ -1230,8 +1311,9 @@ fun CreditEditScreen(
     existing: CreditCard?,
     /** Salted hashes (NumberKeys) of the other saved cards' numbers. */
     takenNumbers: Set<String>,
+    savedHolders: List<String>,
     onBack: () -> Unit,
-    onSave: (CreditCard) -> Unit,
+    onSave: (CreditCard, Boolean) -> Unit,
     onExternalLaunch: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -1239,7 +1321,10 @@ fun CreditEditScreen(
     var bank by remember { mutableStateOf(existing?.bank.orEmpty()) }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var number by remember { mutableStateOf(existing?.number.orEmpty()) }
-    var holder by remember { mutableStateOf(existing?.holder.orEmpty()) }
+    var type by remember { mutableStateOf(existing?.type ?: CardType.CREDIT) }
+    var holder by remember { mutableStateOf(existing?.holder ?: savedHolders.firstOrNull().orEmpty()) }
+    val knownHolder = savedHolders.any { it.equals(holder.trim(), ignoreCase = true) }
+    var saveHolder by remember(holder.trim().lowercase()) { mutableStateOf(knownHolder) }
     var expiry by remember {
         mutableStateOf(
             if (existing?.expMonth != null && existing.expYear != null) "%02d%02d".format(existing.expMonth, existing.expYear % 100) else "",
@@ -1266,9 +1351,12 @@ fun CreditEditScreen(
     val billDay = billText.toIntOrNull()?.takeIf { it in 1..31 }
     val dueAfter = afterText.toIntOrNull()?.takeIf { it in 1..60 }
     /** The due rule as it will be saved, or null if none (or not valid yet). */
-    val rule = if (fromBill) {
-        if (billDay != null && dueAfter != null) CreditCard(number = "", billDay = billDay, dueAfterBill = dueAfter) else null
-    } else dueDay?.let { CreditCard(number = "", dueDay = it) }
+    val rule = when {
+        type == CardType.DEBIT -> null
+        !fromBill -> dueDay?.let { CreditCard(number = "", dueDay = it) }
+        billDay != null && dueAfter != null -> CreditCard(number = "", billDay = billDay, dueAfterBill = dueAfter)
+        else -> null
+    }
     val dueInvalid = if (fromBill) (billText.isNotEmpty() && billDay == null) || (afterText.isNotEmpty() && dueAfter == null) ||
         (billText.isEmpty() != afterText.isEmpty())
     else dueText.isNotEmpty() && dueDay == null
@@ -1395,7 +1483,7 @@ fun CreditEditScreen(
     Scaffold(
         topBar = {
             VaultTopBar(
-                title = { Text(if (existing == null) "Add credit card" else "Edit card") },
+                title = { Text(if (existing == null) "Add bank card" else "Edit card") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
         },
@@ -1409,15 +1497,17 @@ fun CreditEditScreen(
                             expYear = if (expiry.length == 4) expYear else null,
                             cvv = cvv.take(cvvMax), notes = notes.trim(),
                             networkChoice = picked?.takeIf { it != detected },
-                            dueDay = if (!fromBill) dueDay else null,
-                            billDay = if (fromBill) billDay else null,
-                            dueAfterBill = if (fromBill) dueAfter else null,
+                            type = type,
+                            dueDay = rule?.dueDay,
+                            billDay = rule?.billDay,
+                            dueAfterBill = rule?.dueAfterBill,
                             remindDays = if (rule != null) remind.sorted() else emptyList(),
-                            remindAt = remindAt,
+                            remindAt = if (type == CardType.CREDIT) remindAt else CreditCard.DEFAULT_REMIND_AT,
                         ),
+                        saveHolder,
                     )
                 },
-                enabled = canSave && !dueInvalid,
+                enabled = canSave && (type == CardType.DEBIT || !dueInvalid),
                 label = "Save card",
             )
         },
@@ -1430,10 +1520,16 @@ fun CreditEditScreen(
                 CreditCard(
                     bank = bank, name = name, holder = holder, number = number.ifEmpty { "0000" },
                     expMonth = expMonth?.takeIf { expiryOk && expiry.length == 4 }, expYear = expYear?.takeIf { expiryOk && expiry.length == 4 },
-                    networkChoice = network,
+                    networkChoice = network, type = type,
                 ),
                 revealNumber = true, animateMarks = true,
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardType.entries.forEach { option ->
+                    ChoicePill(type == option, "${option.label} card") { type = option }
+                }
+            }
 
             // Fill from the card itself
             // One row: Tap card | Scan photo | paste. Tight padding and single-line labels so nothing wraps.
@@ -1544,10 +1640,16 @@ fun CreditEditScreen(
                     },
                 )
             }
-            VaultField(
-                holder, { holder = it }, label = { Text("Name on card") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            SuggestField(
+                value = holder, onValueChange = { holder = it }, label = "Name on card",
+                suggestions = savedHolders
+                    .filter { knownHolder || it.contains(holder.trim(), ignoreCase = true) }
+                    .map { Suggestion(it) },
+                onPick = { holder = it.label },
             )
+            if (holder.isNotBlank()) {
+                CardCheckbox("Remember this name on this device", saveHolder) { saveHolder = it }
+            }
             val bankHits = remember(bank) { BankBrands.banks(bank).map { Suggestion(it) } }
             SuggestField(
                 value = bank, onValueChange = { bank = it },
@@ -1580,91 +1682,93 @@ fun CreditEditScreen(
                     s.detail?.let { bank = it }
                 },
             )
-            Text("Payment due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoicePill(!fromBill, "Same day every month") { fromBill = false }
-                ChoicePill(fromBill, "Days after bill date") { fromBill = true }
-            }
-            val nextDueText = rule?.nextDue()?.format(java.time.format.DateTimeFormatter.ofPattern("'Next due:' EEE, d MMM"))
-            if (!fromBill) {
-                VaultField(
-                    dueText, { v -> dueText = v.filter(Char::isDigit).take(2) },
-                    label = { Text("Due day of the month (optional)") }, placeholder = { Text("e.g. 15") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = dueText.isNotEmpty() && dueDay == null,
-                    supportingText = {
-                        Text(
-                            when {
-                                dueText.isEmpty() -> "Set it to get a reminder before the bill is due"
-                                dueDay == null -> "Enter a day from 1 to 31"
-                                else -> nextDueText.orEmpty()
-                            },
-                        )
-                    },
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    VaultField(
-                        billText, { v -> billText = v.filter(Char::isDigit).take(2) },
-                        label = { Text("Bill day") }, placeholder = { Text("e.g. 3") },
-                        singleLine = true, modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = billText.isNotEmpty() && billDay == null,
-                    )
-                    VaultField(
-                        afterText, { v -> afterText = v.filter(Char::isDigit).take(2) },
-                        label = { Text("Due after (days)") }, placeholder = { Text("e.g. 18") },
-                        singleLine = true, modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = afterText.isNotEmpty() && dueAfter == null,
-                    )
+            if (type == CardType.CREDIT) {
+                Text("Payment due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoicePill(!fromBill, "Same day every month") { fromBill = false }
+                    ChoicePill(fromBill, "Days after bill date") { fromBill = true }
                 }
-                Text(
-                    when {
-                        billText.isNotEmpty() && billDay == null -> "Bill day is a day of the month, 1 to 31"
-                        afterText.isNotEmpty() && dueAfter == null -> "Days after the bill, 1 to 60"
-                        nextDueText != null -> "$nextDueText · the date moves with the length of each month, like your bank's"
-                        else -> "For cards whose due date is a set number of days after the bill (statement) date"
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (rule != null) {
-                Text("Remind me", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ChoicePill(remind.isEmpty(), "No reminder") { chooseReminder(null) }
-                    listOf(0 to "On the day", 1 to "1 day before", 2 to "2 days", 3 to "3 days", 5 to "5 days", 7 to "A week", 10 to "10 days")
-                        .forEach { (d, label) -> ChoicePill(d in remind, label) { chooseReminder(d) } }
-                }
-                if (remind.isNotEmpty()) {
-                    val timeText = java.time.LocalTime.of(remindAt / 60, remindAt % 60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Pick as many as you like. Reminders at $timeText.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+                val nextDueText = rule?.nextDue()?.format(java.time.format.DateTimeFormatter.ofPattern("'Next due:' EEE, d MMM"))
+                if (!fromBill) {
+                    VaultField(
+                        dueText, { v -> dueText = v.filter(Char::isDigit).take(2) },
+                        label = { Text("Due day of the month (optional)") }, placeholder = { Text("e.g. 15") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = dueText.isNotEmpty() && dueDay == null,
+                        supportingText = {
+                            Text(
+                                when {
+                                    dueText.isEmpty() -> "Set it to get a reminder before the bill is due"
+                                    dueDay == null -> "Enter a day from 1 to 31"
+                                    else -> nextDueText.orEmpty()
+                                },
+                            )
+                        },
+                    )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        VaultField(
+                            billText, { v -> billText = v.filter(Char::isDigit).take(2) },
+                            label = { Text("Bill day") }, placeholder = { Text("e.g. 3") },
+                            singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = billText.isNotEmpty() && billDay == null,
                         )
-                        TextButton(onClick = { pickTime = true }) { Text("Change time") }
+                        VaultField(
+                            afterText, { v -> afterText = v.filter(Char::isDigit).take(2) },
+                            label = { Text("Due after (days)") }, placeholder = { Text("e.g. 18") },
+                            singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = afterText.isNotEmpty() && dueAfter == null,
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = {
-                            runCatching { ctx.startActivity(com.captaintorch.vault.reminder.Reminders.soundSettings(ctx)) }
-                                .onSuccess { onExternalLaunch() }
-                        }) { Text("Reminder sound") }
-                        TextButton(onClick = {
-                            fillMsg = if (com.captaintorch.vault.reminder.Reminders.test(ctx)) "Test reminder sent. Check your notifications."
-                            else "Notifications are off for TorchKeep. Allow them in Settings > Apps > TorchKeep > Notifications."
-                        }) { Text("Send a test") }
-                    }
-                    ReminderHealth(onExternalLaunch)
                     Text(
-                        "For reminders, only the card's name and due date rule are kept outside the vault, encrypted with a separate hardware key. Never the number.",
+                        when {
+                            billText.isNotEmpty() && billDay == null -> "Bill day is a day of the month, 1 to 31"
+                            afterText.isNotEmpty() && dueAfter == null -> "Days after the bill, 1 to 60"
+                            nextDueText != null -> "$nextDueText · the date moves with the length of each month, like your bank's"
+                            else -> "For cards whose due date is a set number of days after the bill (statement) date"
+                        },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (rule != null) {
+                    Text("Remind me", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChoicePill(remind.isEmpty(), "No reminder") { chooseReminder(null) }
+                        listOf(0 to "On the day", 1 to "1 day before", 2 to "2 days", 3 to "3 days", 5 to "5 days", 7 to "A week", 10 to "10 days")
+                            .forEach { (d, label) -> ChoicePill(d in remind, label) { chooseReminder(d) } }
+                    }
+                    if (remind.isNotEmpty()) {
+                        val timeText = java.time.LocalTime.of(remindAt / 60, remindAt % 60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Pick as many as you like. Reminders at $timeText.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { pickTime = true }) { Text("Change time") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = {
+                                runCatching { ctx.startActivity(com.captaintorch.vault.reminder.Reminders.soundSettings(ctx)) }
+                                    .onSuccess { onExternalLaunch() }
+                            }) { Text("Reminder sound") }
+                            TextButton(onClick = {
+                                fillMsg = if (com.captaintorch.vault.reminder.Reminders.test(ctx)) "Test reminder sent. Check your notifications."
+                                else "Notifications are off for TorchKeep. Allow them in Settings > Apps > TorchKeep > Notifications."
+                            }) { Text("Send a test") }
+                        }
+                        ReminderHealth(onExternalLaunch)
+                        Text(
+                            "For reminders, only the card's name and due date rule are kept outside the vault, encrypted with a separate hardware key. Never the number.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             VaultField(

@@ -70,7 +70,8 @@ class VaultRepository(context: Context) {
         Reminders.sync(appContext, next)
     }
 
-    fun upsertCredit(card: CreditCard) = update { v ->
+    fun upsertCredit(card: CreditCard, saveHolder: Boolean? = null) = update { current ->
+        val v = saveHolder?.let { current.withSavedHolder(card.holder, it) } ?: current
         val exists = v.creditCards.any { it.id == card.id }
         v.copy(creditCards = if (exists) v.creditCards.map { if (it.id == card.id) card else it } else v.creditCards + card)
     }
@@ -107,7 +108,7 @@ class VaultRepository(context: Context) {
     /** Throws when the vault is locked: its cards are out of memory then, and the backup would be empty. */
     fun plainJsonForBackup(): ByteArray {
         check(Session.isOpen) { "Vault is locked" }
-        return VaultJson.encode(_data.value).toByteArray(Charsets.UTF_8)
+        return VaultJson.encodeBackup(_data.value).toByteArray(Charsets.UTF_8)
     }
 
     /** Irreversible: deletes the encrypted files and the hardware key. */
