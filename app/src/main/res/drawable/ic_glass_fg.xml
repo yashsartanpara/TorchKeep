@@ -1,13 +1,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- 2.0's mark: the torch burning behind a pane of glass shaped like a card -->
-    <group android:scaleX=".86" android:scaleY=".86" android:pivotX="54" android:pivotY="56">
-    <group android:scaleX=".4" android:scaleY=".4" android:translateX="34" android:translateY="24.5">
-        <path android:pathData="M52,2C56,28 88,42 88,77C88,101 71,117 50,117C29,117 12,101 12,77C12,58 24,48 29,32C32,43 36,49 43,52C38,34 42,15 52,2Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="50" android:startY="0" android:endX="50" android:endY="117"><item android:offset="0" android:color="#FFFFFFFF" /><item android:offset="1" android:color="#FFC9C9CC" /></gradient></aapt:attr></path>
-        <path android:fillColor="#FF2A2A2C" android:pathData="M51,60C56,74 68,80 68,94C68,106 60,112 50,112C40,112 32,106 32,94C32,81 46,76 51,60Z" />
-    </group>
-    <path android:pathData="M33,40H75A7,7 0 0 1 82,47V73A7,7 0 0 1 75,80H33A7,7 0 0 1 26,73V47A7,7 0 0 1 33,40Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="30" android:startY="40" android:endX="78" android:endY="80"><item android:offset="0" android:color="#66FFFFFF" /><item android:offset="0.45" android:color="#24FFFFFF" /><item android:offset="1" android:color="#5CFFFFFF" /></gradient></aapt:attr></path>
-    <path android:pathData="M33,40H75A7,7 0 0 1 82,47V50C64,49 42,55 26,64V47A7,7 0 0 1 33,40Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="40" android:startY="40" android:endX="46" android:endY="62"><item android:offset="0" android:color="#59FFFFFF" /><item android:offset="1" android:color="#0DFFFFFF" /></gradient></aapt:attr></path>
-    <path android:pathData="M33,40H75A7,7 0 0 1 82,47V73A7,7 0 0 1 75,80H33A7,7 0 0 1 26,73V47A7,7 0 0 1 33,40Z" android:strokeWidth="1.3"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="28" android:startY="40" android:endX="80" android:endY="80"><item android:offset="0" android:color="#FFFFFFFF" /><item android:offset="0.5" android:color="#66FFFFFF" /><item android:offset="1" android:color="#E6FFFFFF" /></gradient></aapt:attr></path>
+    <!-- Glass look's mark (glass icon A): a frosted glass card with a chip, a name strip and the torch keyhole.
+         Drawn on a 512 grid and scaled into the 72dp visible area of the adaptive icon. -->
+    <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+        <!-- Glass card -->
+        <path android:pathData="M86,128H426A24,24 0 0 1 450,152V360A24,24 0 0 1 426,384H86A24,24 0 0 1 62,360V152A24,24 0 0 1 86,128Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="62" android:startY="128" android:endX="450" android:endY="384"><item android:offset="0" android:color="#66FFFFFF" /><item android:offset="0.45" android:color="#24FFFFFF" /><item android:offset="1" android:color="#5CFFFFFF" /></gradient></aapt:attr></path>
+        <!-- Top highlight -->
+        <path android:pathData="M86,128H426A24,24 0 0 1 450,152V178C340,170 190,200 62,262V152A24,24 0 0 1 86,128Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="256" android:startY="128" android:endX="256" android:endY="262"><item android:offset="0" android:color="#59FFFFFF" /><item android:offset="1" android:color="#0DFFFFFF" /></gradient></aapt:attr></path>
+        <!-- Edge -->
+        <path android:pathData="M86,128H426A24,24 0 0 1 450,152V360A24,24 0 0 1 426,384H86A24,24 0 0 1 62,360V152A24,24 0 0 1 86,128Z" android:strokeWidth="5"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="62" android:startY="128" android:endX="450" android:endY="384"><item android:offset="0" android:color="#FFFFFFFF" /><item android:offset="0.5" android:color="#66FFFFFF" /><item android:offset="1" android:color="#E6FFFFFF" /></gradient></aapt:attr></path>
+        <!-- Chip -->
+        <path android:pathData="M107,185H153A9,9 0 0 1 162,194V224A9,9 0 0 1 153,233H107A9,9 0 0 1 98,224V194A9,9 0 0 1 107,185Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="98" android:startY="185" android:endX="162" android:endY="233"><item android:offset="0" android:color="#FFF4F4F5" /><item android:offset="0.5" android:color="#FFB8B8BC" /><item android:offset="1" android:color="#FFE4E4E7" /></gradient></aapt:attr></path>
+        <!-- Name strip -->
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M106,324H245A8,8 0 0 1 245,340H106A8,8 0 0 1 106,324Z" />
+        <!-- Keyhole -->
+        <path android:pathData="M338,182A54,54 0 0 1 360,285L376,330H300L316,285A54,54 0 0 1 338,182Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="338" android:startY="182" android:endX="338" android:endY="330"><item android:offset="0" android:color="#FF2A2A2C" /><item android:offset="1" android:color="#FF0A0A0B" /></gradient></aapt:attr></path>
+        <!-- Flame glow -->
+        <path android:pathData="M292,236A46,46 0 1 0 384,236A46,46 0 1 0 292,236Z"><aapt:attr name="android:fillColor"><gradient android:type="radial" android:centerX="338" android:centerY="236" android:gradientRadius="46"><item android:offset="0" android:color="#59FFFFFF" /><item android:offset="1" android:color="#00FFFFFF" /></gradient></aapt:attr></path>
+        <!-- Flame -->
+        <path android:pathData="M338,196C346,212 360,220 360,240C360,254 350,264 338,264C326,264 316,254 316,240C316,228 323,222 326,212C328,219 331,223 335,224C332,214 333,204 338,196Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="338" android:startY="196" android:endX="338" android:endY="264"><item android:offset="0" android:color="#FFFFFFFF" /><item android:offset="1" android:color="#FFC9C9CC" /></gradient></aapt:attr></path>
+        <path android:fillColor="#FF2A2A2C" android:pathData="M338,226C341,234 348,238 348,246C348,253 344,257 338,257C332,257 328,253 328,246C328,239 336,236 338,226Z" />
     </group>
 </vector>

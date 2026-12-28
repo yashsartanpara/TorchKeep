@@ -6,7 +6,8 @@ Everything needed to fill in Play Console for `in.captaintorch.vault`. Prepared 
 
 | File | Use in Play Console |
 |---|---|
-| `app-icon-512.png` | Store listing → App icon (512×512) |
+| `app-icon-512.png` | Store listing → App icon (512×512), Classic |
+| `app-icon-512-glass.png` | Store listing → App icon (512×512), Glass (from 2.0.0) |
 | `feature-graphic-1024x500.png` | Store listing → Feature graphic |
 | `screenshots/` | Store listing → Phone screenshots (take them with the screenshot build, see "Screenshots" below; 2 minimum, 4 to 8 recommended) |
 
@@ -171,6 +172,19 @@ First release of TorchKeep: an offline, encrypted vault for your credit cards an
 ```
 
 ## Release history
+
+**2.0.0** (versionCode 37, `../TorchKeep-2.0.0-build37-play.aab`), release name `2.0.0`, notes:
+```
+<en-IN>
+• New Glass look: frosted glass design, swipe a card for quick actions, stacked or compact cards. Your current look stays until you switch, and Classic is always one tap away
+• Quick tour of Glass, in Settings or Classic's menu
+• Bank and cardholder filters show as a pill that clears in one tap
+• Share gift card messages or card photos to TorchKeep
+• Debit cards, search and filters
+• Fixed: scanning card photos and QR codes
+Thanks Schoudhary023 and krsambhav
+</en-IN>
+```
 
 **1.3.1** (versionCode 36, `../TorchKeep-1.3.1-build36-play.aab`), release name `1.3.1`, notes:
 ```

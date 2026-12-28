@@ -121,6 +121,8 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
     var tourDue by mutableStateOf(prefs.getBoolean(TOUR, false))
         private set
     fun tourDone() { tourDue = false; prefs.edit().putBoolean(TOUR, false).apply() }
+    /** Retake the tour (Classic's menu): it starts the next time Glass's home screen is shown. */
+    fun replayTour() { tourDue = true; prefs.edit().putBoolean(TOUR, true).apply() }
     /** The offer to try 2.0 is made once, and never to someone who has already switched either way. */
     val inviteDue get() = !modern && !prefs.contains("modern_ui") && !prefs.getBoolean("invite_seen", false)
     fun inviteShown() = prefs.edit().putBoolean("invite_seen", true).apply()

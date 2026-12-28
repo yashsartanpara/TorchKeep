@@ -75,7 +75,7 @@ fun AppearanceScreen(onBack: () -> Unit, onModern: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         ) {
             Heading("Experience", top = 4.dp)
-            Segmented(listOf(Segment(true, "TorchKeep 2.0"), Segment(false, "Classic")), a.modern,
+            Segmented(listOf(Segment(true, "Glass"), Segment(false, "Classic")), a.modern,
                 { if (it != a.modern) { if (it) onModern() else change { a.switchExperience(false) } } }, Modifier.fillMaxWidth(), height = 48.dp)
             if (a.modern) {
                 GlassPreferences(a, ::change)

@@ -376,7 +376,7 @@ internal fun GlassPreferences(a: Appearance, change: (() -> Unit) -> Unit) {
     Spacer(Modifier.height(24.dp))
     Panel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
-            Text("TorchKeep 2.0", style = type.headlineMedium)
+            Text("Glass", style = type.headlineMedium)
             Text("Classic keeps your previous theme, font and text size.", style = type.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

@@ -155,7 +155,7 @@ internal fun IgnitionHost(ignition: Ignition) {
                     alpha = words.value; translationY = (1f - words.value) * 14.dp.toPx()
                 }, horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("TorchKeep 2.0", style = MaterialTheme.typography.headlineMedium, color = palette.text)
+                Text("TorchKeep", style = MaterialTheme.typography.headlineMedium, color = palette.text)
             }
         }
     }

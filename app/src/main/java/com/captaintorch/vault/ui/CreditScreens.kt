@@ -458,7 +458,7 @@ fun CreditListContent(
     LaunchedEffect(active) { if (!active) { deleteId = null; shareId = null } }
     shareId?.let { id ->
         cards.find { it.id == id }?.let { card ->
-            CardShareDialog(card, onExternalLaunch, copyByDefault = true) { shareId = null }
+            CardShareDialog(card, onExternalLaunch, copyByDefault = false) { shareId = null }
         }
     }
     // Old layout: 16dp list padding + 86% of the rest, so each side gap was 16 + 7% of (W - 32).

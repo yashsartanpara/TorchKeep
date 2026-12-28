@@ -85,6 +85,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Warning
@@ -629,9 +630,15 @@ private fun HomeScreen(
                             onClick = { menu = false; onAppearance() },
                         )
                         DropdownMenuItem(
-                            text = { Text(if (look.modern) "Use Classic layout" else "Use TorchKeep 2.0") },
+                            text = { Text(if (look.modern) "Use Classic layout" else "Use Glass layout") },
                             leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                             onClick = { menu = false; if (look.modern) scope.launch { ripple.change { look.switchExperience(false) } } else onModern() },
+                        )
+                        if (!look.modern) DropdownMenuItem(
+                            text = { Text("Quick tour of Glass") },
+                            leadingIcon = { Icon(Icons.Rounded.Swipe, null) },
+                            // Switches to Glass, where the tour starts on its home screen
+                            onClick = { menu = false; look.replayTour(); onModern() },
                         )
                         DropdownMenuItem(
                             text = { Text("Auto-lock") },

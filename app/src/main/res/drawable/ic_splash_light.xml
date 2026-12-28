@@ -1,11 +1,7 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Launch screen: the unlit torch of the 2.0 lock screen (LockScreen.kt), at the same size. -->
-    <group android:scaleX="0.414" android:scaleY="0.414" android:translateX="33.3" android:translateY="28.3">
-        <path android:fillColor="#101010" android:fillAlpha="0.08" android:strokeColor="#101010" android:strokeAlpha="0.62" android:strokeWidth="1.6" android:strokeLineJoin="round"
-            android:pathData="M52,2 C56,28 88,42 88,77 C88,101 71,117 50,117 C29,117 12,101 12,77 C12,58 24,48 29,32 C32,43 36,49 43,52 C38,34 42,15 52,2 Z" />
-        <path android:fillColor="#101010" android:fillAlpha="0.24"
-            android:pathData="M51,60 C56,74 68,80 68,94 C68,106 60,112 50,112 C40,112 32,106 32,94 C32,81 46,76 51,60 Z" />
-    </group>
-</vector>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Glass look launch screen: the glass launcher icon (ic_glass_bg + ic_glass_fg); Android masks it to a circle.
+     Classic keeps the app's default launch screen with its own icon. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_glass_bg" />
+    <item android:drawable="@drawable/ic_glass_fg" />
+</layer-list>
