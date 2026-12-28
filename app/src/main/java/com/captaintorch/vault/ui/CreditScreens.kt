@@ -708,10 +708,8 @@ fun CreditListContent(
                                 if (show) searching = true else closeSearch()
                             },
                             type = typeFilter, onType = { typeFilter = it; tray = null },
-                            applied = listOfNotNull(
-                                bankFilter?.let { AppliedFilter(it) { bankFilter = null } },
-                                holderFilter?.let { AppliedFilter(it.ifBlank { "No name" }) { holderFilter = null } },
-                            ),
+                            filters = listOfNotNull(bankFilter, holderFilter).size,
+                            onClearFilters = { bankFilter = null; holderFilter = null },
                             onOptions = { focus.clearFocus(); tray = null; look.dismissSwipeHint(); options = true },
                         )
                         if (stack) Spacer(Modifier.height(14.dp))

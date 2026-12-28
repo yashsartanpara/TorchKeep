@@ -462,7 +462,7 @@ fun GiftListContent(
             item(key = "hero") {
                 if (modern) {
                     WalletHeader("Gift cards", "Brand, code or note", visible.size, query, { query = it }, searching,
-                        { searching = it; if (!it) query = ""; tray = null }, sort != GiftSort.BRAND,
+                        { searching = it; if (!it) query = ""; tray = null }, false,
                         { focus.clearFocus(); tray = null; options = true }) {
                         GiftFilter.entries.forEach { ChoicePill(filter == it, it.label) { filter = it } }
                     }

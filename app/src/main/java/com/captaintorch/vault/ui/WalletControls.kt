@@ -17,20 +17,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.captaintorch.vault.data.CardType
-
-/** A filter chosen in the options sheet. Shown on the wallet itself, so hidden cards never look lost. */
-internal class AppliedFilter(val label: String, val clear: () -> Unit)
 
 @Composable
 internal fun WalletControls(
     count: Int, total: Int, query: String, onQuery: (String) -> Unit, searching: Boolean, onSearch: (Boolean) -> Unit,
-    type: CardType?, onType: (CardType?) -> Unit, applied: List<AppliedFilter>, onOptions: () -> Unit,
+    type: CardType?, onType: (CardType?) -> Unit, filters: Int, onClearFilters: () -> Unit, onOptions: () -> Unit,
 ) {
-    WalletHeader("My cards", "Bank, card, holder or last 4", count, query, onQuery, searching, onSearch, applied.isNotEmpty(), onOptions,
-        total, applied) {
+    WalletHeader("My cards", "Bank, card, holder or last 4", count, query, onQuery, searching, onSearch, filters > 0, onOptions,
+        total, filters, onClearFilters) {
         ChoicePill(type == null, "All") { onType(null) }
         CardType.entries.forEach { item -> ChoicePill(type == item, item.label) { onType(item) } }
     }
@@ -40,7 +36,7 @@ internal fun WalletControls(
 internal fun WalletHeader(
     title: String, placeholder: String, count: Int, query: String, onQuery: (String) -> Unit,
     searching: Boolean, onSearch: (Boolean) -> Unit, filtered: Boolean, onOptions: () -> Unit,
-    total: Int = count, applied: List<AppliedFilter> = emptyList(),
+    total: Int = count, applied: Int = 0, onClear: () -> Unit = {},
     filters: @Composable RowScope.() -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -77,31 +73,30 @@ internal fun WalletHeader(
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 filters()
             }
-            if (searching) Box(Modifier.glass()) { OptionsButton() }
-        }
-        if (applied.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (applied.size == 1) Text("Showing only", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                applied.forEach { AppliedPill(it) }
+            if (applied > 0) {
+                Spacer(Modifier.width(7.dp))
+                FilterPill(applied, onClear)
             }
-            if (applied.size > 1) TextButton({ applied.forEach { it.clear() } }) { Text("Clear all", maxLines = 1) }
+            if (searching) {
+                Spacer(Modifier.width(7.dp))
+                Box(Modifier.glass()) { OptionsButton() }
+            }
         }
     }
 }
 
-/** The whole pill clears its filter, not just the small cross. */
+/** Says that a bank or cardholder filter hides some cards, so they never look lost. A tap clears it. */
 @Composable
-private fun AppliedPill(filter: AppliedFilter) {
+private fun FilterPill(count: Int, clear: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val label = if (count == 1) "1 filter" else "$count filters"
     Row(
-        Modifier.pressable { filter.clear() }.heightIn(min = 38.dp).clip(CircleShape).background(cs.primary)
-            .semantics { contentDescription = "Clear filter: ${filter.label}" }
+        Modifier.pressable { clear() }.heightIn(min = 38.dp).clip(CircleShape).background(cs.primary)
+            .semantics { contentDescription = "Clear $label" }
             .padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(filter.label, Modifier.widthIn(max = 180.dp), color = cs.onPrimary, style = MaterialTheme.typography.labelLarge,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = cs.onPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         Icon(Icons.Rounded.Close, null, Modifier.size(16.dp), tint = cs.onPrimary)
     }
 }
