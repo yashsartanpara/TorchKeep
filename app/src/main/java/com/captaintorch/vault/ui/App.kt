@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -875,7 +874,8 @@ internal fun <T> List<T>.putBack(removed: List<IndexedValue<T>>, id: (T) -> Stri
 @Composable
 private fun AnimatedContentScope.rememberReveal(moving: Boolean): PageReveal {
     val hero = transition.animateFloat({
-        if (targetState == EnterExitState.Visible) spring(.84f, 330f) else spring(.92f, 420f)
+        // Not a spring: over a whole page even a tiny overshoot, or its cut-off end, reads as a bounce.
+        tween(if (targetState == EnterExitState.Visible) 360 else 320, easing = Motion.glide)
     }, label = "hero") { if (it == EnterExitState.Visible) 1f else 0f }
     val rest = transition.animateFloat({
         if (targetState == EnterExitState.Visible) tween(300, 40, Motion.out) else tween(200, easing = Motion.out)

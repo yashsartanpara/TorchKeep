@@ -377,6 +377,8 @@ object Motion {
     fun <T> std(ms: Int = 220) = tween<T>(ms, easing = out)
     /** Pages sliding in and out. */
     val page = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+    /** A card travelling between the wallet and its details: starts softly and stops dead in place. */
+    val glide = CubicBezierEasing(0.25f, 0.1f, 0.15f, 1f)
     fun <T> panel() = spring<T>(dampingRatio = 0.9f, stiffness = 380f)
     fun <T> quick() = spring<T>(dampingRatio = 0.9f, stiffness = 820f)
 }

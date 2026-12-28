@@ -68,6 +68,10 @@ internal fun SwipeFrame(
     var menu by remember { mutableStateOf(false) }
     val look = LocalAppearance.current
     val dots = showCardDots()
+    // The details page shows the card without them, so they fade in once it has landed.
+    val flight = LocalCardFlight.current
+    val away by remember(id) { derivedStateOf { flight.id == id } }
+    val dotsAlpha = animateFloatAsState(if (away) 0f else 1f, if (away) snap() else Motion.std(180), label = "Dots")
     var drag by remember { mutableStateOf<Float?>(null) }
     val haptic = LocalHapticFeedback.current
     val demo = remember { Animatable(0f) }
@@ -128,7 +132,7 @@ internal fun SwipeFrame(
                 scaleY = scaleX
             }.flightOrigin(id)) {
                 content()
-                if ((dots && !piled || menu) && !dragging && open == null && progress < .25f) Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp)) {
+                if ((dots && !piled || menu) && !dragging && open == null && progress < .25f) Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).graphicsLayer { alpha = dotsAlpha.value }) {
                     IconButton({
                         finishHint()
                         menu = true

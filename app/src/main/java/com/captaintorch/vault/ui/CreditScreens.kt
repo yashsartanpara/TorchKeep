@@ -224,6 +224,10 @@ internal fun networkGradient(n: Network, animate: Boolean = false, design: CardD
     return Brush.linearGradient(listOf(start, end))
 }
 
+/** Height of a bank card on the wallet. */
+@Composable
+private fun walletTileHeight(): Dp = (LocalConfiguration.current.screenWidthDp.dp - 32.dp) * 0.86f / CARD_RATIO
+
 @Composable
 fun CardTile(
     card: CreditCard,
@@ -461,7 +465,7 @@ fun CreditListContent(
     // Now the gap is half that, while the tile keeps its old height.
     val screenW = LocalConfiguration.current.screenWidthDp.dp
     val oldW = (screenW - 32.dp) * 0.86f
-    val tileHeight = oldW / CARD_RATIO
+    val tileHeight = walletTileHeight()
     val tileWidth = screenW - (screenW - oldW) / 2
     val listState = rememberLazyListState()
     val entrance = rememberListEntrance(start = cards.isNotEmpty())
@@ -1373,7 +1377,8 @@ fun CreditDetailScreen(
         Column(
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
         ) {
-            CardTile(card, revealNumber = revealTile, modifier = Modifier.flightTarget(card.id).pressable(label = if (revealTile) "Hide number" else "Show number") { revealTile = !revealTile })
+            // The same height as on the wallet: the card only has to move between the two, never stretch.
+            CardTile(card, revealNumber = revealTile, height = if (isModern) walletTileHeight() else null, modifier = Modifier.flightTarget(card.id).pressable(label = if (revealTile) "Hide number" else "Show number") { revealTile = !revealTile })
             Column(Modifier.pageReveal()) {
             Spacer(Modifier.height(16.dp))
             Panel(Modifier.fillMaxWidth()) {
