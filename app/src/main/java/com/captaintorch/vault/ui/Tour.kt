@@ -2,6 +2,7 @@ package com.captaintorch.vault.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,16 +30,18 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.captaintorch.vault.data.CreditCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class TourStep(val title: String, val body: String) {
     SWIPE("Swipe a card", "Left to copy, pay or share. Right to pin, edit or delete. Gift cards swipe too."),
-    VIEW("Choose your view", "Tap the sliders for full cards, a stack or a compact list."),
+    VIEW("View, sort and filter", "One button for all three: change the layout, the order, or which cards show."),
+    MOVE("Drag to arrange", "Hold a card, then drag it to where you want it."),
 }
 
-/** What 2.0 hides behind gestures and icons, in two short looks. Only a sample card is shown, so it works with an empty wallet too. */
+/** What 2.0 hides behind gestures and icons, in three short looks. Only a sample card is shown, so it works with an empty wallet too. */
 @Composable
 internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone: () -> Unit, onAdd: () -> Unit) {
     var at by remember { mutableIntStateOf(0) }
@@ -61,6 +64,7 @@ internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone
                         when (it) {
                             TourStep.SWIPE -> SwipeDemo()
                             TourStep.VIEW -> ViewDemo()
+                            TourStep.MOVE -> MoveDemo()
                         }
                     }
                 }
@@ -169,26 +173,25 @@ private fun MiniCard(shade: Int, height: Dp, modifier: Modifier) {
     }
 }
 
-/** The sliders button, and the three layouts behind it. */
+private enum class Look(val label: String) { CARDS("Full cards"), STACK("Stacked"), COMPACT("Compact"), SORT("Sorted"), FILTER("Filtered") }
+
+/** The sliders button, and what is behind it: the layouts, then sorting, then filtering. */
 @Composable
 private fun ViewDemo() {
-    var view by remember { mutableStateOf(CardView.CARDS) }
+    var look by remember { mutableStateOf(Look.CARDS) }
     val press = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1100)
+            delay(900)
             press.animateTo(1f, tween(150))
-            view = CardView.entries[(view.ordinal + 1) % CardView.entries.size]
+            look = Look.entries[(look.ordinal + 1) % Look.entries.size]
             press.animateTo(0f, tween(260))
         }
     }
     val cs = MaterialTheme.colorScheme
     Column(Modifier.width(250.dp).fillMaxHeight().padding(top = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Swap(view, align = Alignment.CenterStart) {
-                Text(when (it) { CardView.CARDS -> "Full cards"; CardView.STACK -> "Stacked"; CardView.COMPACT -> "Compact" },
-                    style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-            }
+            Swap(look, align = Alignment.CenterStart) { Text(it.label, style = MaterialTheme.typography.titleMedium, color = cs.onSurface) }
             Spacer(Modifier.weight(1f))
             Row(Modifier.glass().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(36.dp), Alignment.Center) { Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), cs.onSurface.copy(.45f)) }
@@ -199,10 +202,49 @@ private fun ViewDemo() {
         }
         Box(Modifier.fillMaxWidth().padding(top = 14.dp)) {
             repeat(3) { i ->
-                val y by animateDpAsState(when (view) { CardView.CARDS -> 104.dp; CardView.STACK -> 30.dp; CardView.COMPACT -> 44.dp } * i, spring(.82f, 320f), label = "Row")
-                val h by animateDpAsState(if (view == CardView.COMPACT) 36.dp else 94.dp, spring(.82f, 320f), label = "Height")
-                MiniCard(i, h, Modifier.offset(y = y))
+                val place = when (look) { Look.SORT -> 2 - i; Look.FILTER -> if (i == 1) 0 else i; else -> i }
+                val gap = when (look) { Look.CARDS -> 104.dp; Look.STACK -> 30.dp; else -> 44.dp }
+                val y by animateDpAsState(gap * place, spring(.82f, 320f), label = "Row")
+                val h by animateDpAsState(if (look == Look.CARDS || look == Look.STACK) 94.dp else 36.dp, spring(.82f, 320f), label = "Height")
+                val seen by animateFloatAsState(if (look == Look.FILTER && i != 1) 0f else 1f, tween(220), label = "Seen")
+                MiniCard(i, h, Modifier.offset(y = y).graphicsLayer { alpha = seen })
             }
         }
+    }
+}
+
+/** The bottom card is held, lifted and dropped on top, over and over. */
+@Composable
+private fun MoveDemo() {
+    var order by remember { mutableStateOf(listOf(0, 1, 2)) }
+    var held by remember { mutableStateOf<Int?>(null) }
+    var spot by remember { mutableIntStateOf(2) }
+    val touch = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            spot = 2 // moves back while it can't be seen
+            delay(800)
+            val card = order.last()
+            touch.animateTo(1f, tween(180))
+            delay(320) // the hold
+            held = card
+            delay(260)
+            order = listOf(card) + order.dropLast(1)
+            spot = 0
+            delay(620)
+            held = null
+            touch.animateTo(0f, tween(180))
+        }
+    }
+    val row = 58.dp
+    val finger by animateDpAsState(row * spot, spring(.86f, 200f), label = "Finger")
+    Box(Modifier.width(250.dp).height(row * 3)) {
+        for (card in 0..2) key(card) {
+            val up = held == card
+            val y by animateDpAsState(row * order.indexOf(card), spring(.86f, 200f), label = "Place")
+            val lift by animateFloatAsState(if (up) 1f else 0f, spring(.7f, 400f), label = "Lift")
+            MiniCard(card, 50.dp, Modifier.zIndex(if (up || lift > .01f) 1f else 0f).offset(y = y).graphicsLayer { val s = 1f + .06f * lift; scaleX = s; scaleY = s })
+        }
+        Finger(Modifier.zIndex(2f).align(Alignment.TopCenter).offset(y = finger + 8.dp).graphicsLayer { alpha = touch.value })
     }
 }
