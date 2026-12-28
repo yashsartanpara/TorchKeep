@@ -66,4 +66,12 @@ class PolishTest {
         assertEquals(2, bandsFor(914 - 238f, 219f, 58f))
         assertEquals(1, bandsFor(740 - 238f, 219f, 58f))
     }
+
+    @Test fun onlyCardsNewToTheListPlayTheArrival() {
+        assertEquals(listOf("c"), newKeys(setOf("a", "b"), listOf("a", "c", "b"), settled = true))
+        assertEquals(listOf("a", "b"), newKeys(emptySet(), listOf("a", "b"), settled = true))
+        // The app's own opening animation is still running, or the list is shown for the first time.
+        assertEquals(emptyList<String>(), newKeys(emptySet(), listOf("a"), settled = false))
+        assertEquals(emptyList<String>(), newKeys(null, listOf("a"), settled = true))
+    }
 }

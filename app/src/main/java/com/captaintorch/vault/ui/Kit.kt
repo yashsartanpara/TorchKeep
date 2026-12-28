@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
@@ -475,14 +476,37 @@ fun rememberListEntrance(start: Boolean): ListEntrance {
 /** Gaps shrink down the list (0, 55, 95, 125, 145 ms) so it reads as one movement. */
 private val STEPS = floatArrayOf(0f, 55f, 95f, 125f, 145f, 160f)
 
-fun Modifier.enterIn(e: ListEntrance, index: Int): Modifier = graphicsLayer {
+/** [solid]: for cards that lie on each other. They turn opaque almost at once, so no card shows through the next one. */
+fun Modifier.enterIn(e: ListEntrance, index: Int, solid: Boolean = false): Modifier = graphicsLayer {
     val ms = e.clock.value * 460f
     if (ms >= 460f) return@graphicsLayer
     val p = Motion.out.transform(((ms - STEPS[index.coerceIn(0, STEPS.lastIndex)]) / 300f).coerceIn(0f, 1f))
-    alpha = p
+    alpha = if (solid) (p * 4f).coerceAtMost(1f) else p
     translationY = (1f - p) * e.lift.dp.toPx()
     if (e.lift > 14f) { scaleX = .92f + .08f * p; scaleY = scaleX }
 }
+
+/** A short entrance for the [keys] that a filter or search brings back into a list already on screen. */
+internal class Arrivals(val entrance: ListEntrance, val order: Map<String, Int>)
+
+@Composable
+internal fun rememberArrivals(keys: List<String>, first: ListEntrance): Arrivals {
+    val known = remember { arrayOfNulls<Set<String>>(1) }
+    val arrivals = remember(keys) {
+        // The first entrance brings in everything itself.
+        val settled = Snapshot.withoutReadObservation { first.clock.value >= 1f }
+        val new = newKeys(known[0], keys, settled)
+        known[0] = keys.toSet()
+        Arrivals(ListEntrance(), new.withIndex().associate { (i, key) -> key to i })
+    }
+    LaunchedEffect(arrivals) {
+        if (arrivals.order.isNotEmpty()) arrivals.entrance.clock.animateTo(1f, androidx.compose.animation.core.tween(460, easing = androidx.compose.animation.core.LinearEasing))
+    }
+    return arrivals
+}
+
+internal fun newKeys(known: Set<String>?, keys: List<String>, settled: Boolean): List<String> =
+    if (known == null || !settled) emptyList() else keys.filter { it !in known }
 
 /** Keeps showing the last value while a page slides away after its item was deleted. */
 @Composable

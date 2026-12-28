@@ -673,6 +673,7 @@ fun CreditListContent(
                 reorder.lazyKeys.mapNotNull { k -> byKey[k]?.let { k to it } }
             }
             val pileKeys = remember(pileCards) { pileCards.map { it.first } }
+            val arrivals = rememberArrivals(pileKeys, entrance)
             pile.Refresh(pileKeys, modern && view == CardView.CARDS, STACK_PEEK, tileHeight + 14.dp, 14.dp, moving = reorder.draggingId != null)
             fun bringOut(key: String) {
                 val index = reorder.lazyKeys.indexOf(key)
@@ -835,13 +836,16 @@ fun CreditListContent(
                         )
                         val reveal = remember(spread) { { spread.value.coerceIn(0f, 1f) } }
                         val order = entranceOrder.getValue(c.id)
+                        // A stacked card hangs below its place in the list, and a layer that fades cuts off everything outside
+                        // that place. So in the stack the card itself fades (see sizeMod), never the list item.
+                        val wholeFade = modern && stack
                         val itemMod = Modifier
-                            .enterIn(entrance, order)
+                            .then(if (wholeFade) Modifier else Modifier.enterIn(entrance, order))
                             .then(
                                 if (dragging) Modifier.zIndex(1f).graphicsLayer {
                                     translationY = reorder.offset
                                     scaleX = 1.04f; scaleY = 1.04f
-                                } else Modifier.animateItem(),
+                                } else if (wholeFade) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier.animateItem(),
                             )
                             .then(
                                 if (entering) Modifier.graphicsLayer {
@@ -877,7 +881,8 @@ fun CreditListContent(
                                 val pl = m.measure(constraints)
                                 val height = (peekPx + (pl.height - peekPx) * spread.value).roundToInt().coerceIn(0, pl.height)
                                 layout(pl.width, height) { pl.place(0, 0) }
-                            }
+                            }.enterIn(entrance, order, solid = true)
+                                .then(arrivals.order[itemKey]?.takeIf { !entering }?.let { Modifier.enterIn(arrivals.entrance, it, solid = true) } ?: Modifier)
                             Column(sizeMod.fillMaxWidth()) {
                                 SwipeCard(
                                     card = c, compact = compact, collapsed = covered, dragging = dragging,
