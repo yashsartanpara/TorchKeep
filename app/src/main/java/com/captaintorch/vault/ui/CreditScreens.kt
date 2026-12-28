@@ -100,6 +100,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1683,7 +1686,9 @@ fun CreditEditScreen(
         pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    val adding = isModern && existing == null
+    /** 2.0 adds and edits on the same screen; Classic keeps its long form for both. */
+    val guided = isModern
+    var testMsg by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
     var reverse by remember { mutableStateOf(false) }
     var methods by remember { mutableStateOf(false) }
@@ -1709,11 +1714,11 @@ fun CreditEditScreen(
             CardInput.MANUAL -> Unit
         }
     }
-    LaunchedEffect(Unit) { if (adding && active) capture(method) }
+    LaunchedEffect(Unit) { if (guided && existing == null && active) capture(method) }
     LaunchedEffect(active) {
         if (!active) { methods = false; catalogue = null; reverse = false }
     }
-    if (active && methods) CaptureSheet({ methods = false }, ::capture)
+    if (active && methods) CaptureSheet({ methods = false }, editing = existing != null, ::capture)
     if (active) catalogue?.let { banks ->
         CatalogueSheet(banks, bank, if (banks) bank else name, recentBanks, { catalogue = null }) { choice ->
             if (banks) {
@@ -1735,7 +1740,7 @@ fun CreditEditScreen(
             VaultTopBar(
                 title = { Text(if (existing == null) "Add bank card" else "Edit card") },
                 actions = {
-                    if (adding) TextButton({ focus.clearFocus(); methods = true }, enabled = !scanning) {
+                    if (guided) TextButton({ focus.clearFocus(); methods = true }, enabled = !scanning) {
                         Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(18.dp))
                         Text("  Autofill")
                     }
@@ -1746,7 +1751,7 @@ fun CreditEditScreen(
         bottomBar = {
             SaveBar(
                 onClick = {
-                    if (adding) focus.clearFocus()
+                    if (guided) focus.clearFocus()
                     onSave(
                         (existing ?: CreditCard(number = number)).copy(
                             bank = bank.trim(), name = name.trim(), holder = holder.trim(), number = number,
@@ -1765,7 +1770,7 @@ fun CreditEditScreen(
                     )
                 },
                 enabled = canSave && (type == CardType.DEBIT || !dueInvalid),
-                glass = adding,
+                glass = guided,
                 label = "Save card",
             )
         },
@@ -1779,7 +1784,7 @@ fun CreditEditScreen(
                 expMonth = expMonth?.takeIf { expiryOk && expiry.length == 4 }, expYear = expYear?.takeIf { expiryOk && expiry.length == 4 },
                 networkChoice = network, type = type,
             )
-            if (adding) EntryPreview(preview, reverse, cvv.length)
+            if (guided) EntryPreview(preview, reverse, cvv.length)
             else CardTile(preview, revealNumber = true, animateMarks = true)
 
             if (isModern) {
@@ -1791,7 +1796,7 @@ fun CreditEditScreen(
                 }
             }
 
-            if (adding) {
+            if (guided) {
                 if (scanning) Text("Reading card…", Modifier.breathe())
             } else {
                 // Fill from the card itself
@@ -1853,7 +1858,7 @@ fun CreditEditScreen(
                     if (typed && next.length == full && luhnValid(next) && expiry.isEmpty()) toExpiry.requestFocus()
                 },
                 label = { Text("Card number") }, singleLine = true, modifier = Modifier.fillMaxWidth().animateContentSize(Motion.std(180)),
-                trailingIcon = if (adding) ({ NetworkPicker(network, detected, PICKABLE) { picked = it } }) else null,
+                trailingIcon = if (guided) ({ NetworkPicker(network, detected, PICKABLE) { picked = it } }) else null,
                 visualTransformation = CardNumberTransformation,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 isError = duplicate || (number.length >= 12 && !luhnOk),
@@ -1864,7 +1869,7 @@ fun CreditEditScreen(
                 }?.let { msg -> { Text(msg) } },
             )
 
-            if (!adding) {
+            if (!guided) {
                 Text("Network", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1877,7 +1882,7 @@ fun CreditEditScreen(
             }
             if (picked != null && detected != Network.UNKNOWN && picked != detected) {
                 Text(
-                    if (adding) "Looks like ${detected.label}. Choose Auto in the network menu to reset." else "The number looks like ${detected.label}. Tap it to switch back.",
+                    if (guided) "Looks like ${detected.label}. Choose Auto in the network menu to reset." else "The number looks like ${detected.label}. Tap it to switch back.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1917,7 +1922,7 @@ fun CreditEditScreen(
             if (holder.isNotBlank()) {
                 CardCheckbox("Remember this name on this device", saveHolder) { saveHolder = it }
             }
-            if (adding) {
+            if (guided) {
                 Panel(Modifier.fillMaxWidth()) {
                     EntryOption("Bank", bank.ifBlank { "Choose bank" }, Icons.Rounded.AccountBalance) {
                         focus.clearFocus(); catalogue = true
@@ -1969,9 +1974,11 @@ fun CreditEditScreen(
                     },
                 )
             }
-            if (type == CardType.CREDIT && (!adding || reminders)) {
+            if (type == CardType.CREDIT && (!guided || reminders)) {
                 Text("Payment due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (guided) Segmented(listOf(Segment(false, "Same day monthly"), Segment(true, "Days after bill")), fromBill, { fromBill = it },
+                    Modifier.fillMaxWidth(), height = 46.dp)
+                else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChoicePill(!fromBill, "Same day every month") { fromBill = false }
                     ChoicePill(fromBill, "Days after bill date") { fromBill = true }
                 }
@@ -2020,16 +2027,38 @@ fun CreditEditScreen(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (adding) Spacer(Modifier.fillMaxWidth().height(4.dp).bringIntoViewRequester(dueTarget))
-                if (rule != null) {
+                if (guided) Spacer(Modifier.fillMaxWidth().height(4.dp).bringIntoViewRequester(dueTarget))
+                if (rule != null && guided) Column {
+                    BlockTitle("Remind me")
+                    DayGrid(remind, DUE_CHOICES) { chooseReminder(it) }
+                    if (remind.isNotEmpty()) {
+                        TimeRow(java.time.LocalTime.of(remindAt / 60, remindAt % 60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))) {
+                            focus.clearFocus(); pickTime = true
+                        }
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SoftButton({
+                                runCatching { ctx.startActivity(com.captaintorch.vault.reminder.Reminders.soundSettings(ctx)) }
+                                    .onSuccess { onExternalLaunch() }
+                            }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Sound") }
+                            SoftButton({
+                                testMsg = if (com.captaintorch.vault.reminder.Reminders.test(ctx)) "Test reminder sent. Check your notifications."
+                                else "Notifications are off for TorchKeep. Allow them in Settings > Apps > TorchKeep > Notifications."
+                            }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Send a test") }
+                        }
+                        testMsg?.let {
+                            Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        ReminderHealth(onExternalLaunch)
+                        PrivacyNote("Reminders use only the card's name and due date, kept encrypted. Never the number.")
+                    }
+                } else if (rule != null) {
                     Text("Remind me", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ChoicePill(remind.isEmpty(), "No reminder") { chooseReminder(null) }
-                        listOf(0 to "On the day", 1 to "1 day before", 2 to "2 days", 3 to "3 days", 5 to "5 days", 7 to "A week", 10 to "10 days")
-                            .forEach { (d, label) -> ChoicePill(d in remind, label) { chooseReminder(d) } }
+                        DUE_CHOICES.forEach { (d, label) -> ChoicePill(d in remind, label) { chooseReminder(d) } }
                     }
                     if (remind.isNotEmpty()) {
                         val timeText = java.time.LocalTime.of(remindAt / 60, remindAt % 60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
@@ -2059,10 +2088,10 @@ fun CreditEditScreen(
                     }
                 }
             }
-            if (adding) EntryOption("Notes", if (notes.isBlank()) "" else "Added", Icons.AutoMirrored.Rounded.Notes, noteOpen) {
+            if (guided) EntryOption("Notes", notes.trim().lineSequence().first(), Icons.AutoMirrored.Rounded.Notes, noteOpen) {
                 focus.clearFocus(); noteOpen = !noteOpen
             }
-            if (!adding || noteOpen) VaultField(
+            if (!guided || noteOpen) VaultField(
                 notes, { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth().bringIntoViewRequester(noteTarget), minLines = 2,
             )
         }
@@ -2073,11 +2102,17 @@ fun CreditEditScreen(
         VaultDialog(
             true, { pickTime = false }, "Reminder time",
             buttons = {
-                TextButton(onClick = { pickTime = false }) { Text("Cancel") }
-                TextButton(onClick = { remindAt = state.hour * 60 + state.minute; pickTime = false }) { Text("OK") }
+                val set = { remindAt = state.hour * 60 + state.minute; pickTime = false }
+                if (guided) {
+                    SoftButton({ pickTime = false }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Cancel") }
+                    PrimaryButton(set, Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Set time") }
+                } else {
+                    TextButton(onClick = { pickTime = false }) { Text("Cancel") }
+                    TextButton(onClick = set) { Text("OK") }
+                }
             },
         ) {
-            androidx.compose.material3.TimePicker(state)
+            androidx.compose.material3.TimePicker(state, if (guided) Modifier.fillMaxWidth().padding(top = 10.dp) else Modifier)
         }
     }
 
@@ -2141,25 +2176,36 @@ internal fun ReminderHealth(onExternalLaunch: () -> Unit) {
     val onTime = remember(tick) { com.captaintorch.vault.reminder.Reminders.canBeOnTime(ctx) }
     val battery = remember(tick) { com.captaintorch.vault.reminder.Reminders.batteryRestricted(ctx) }
     fun open(i: Intent) { runCatching { ctx.startActivity(i) }.onSuccess { onExternalLaunch() } }
+    fun allowAlarms() = open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${ctx.packageName}")))
+    fun appInfo() = open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")))
+    if (isModern) {
+        if (!onTime || battery) Column {
+            BlockTitle("On this phone")
+            Column(Modifier.offset(y = (-8).dp)) {
+                if (!onTime) PhoneFix(Icons.Rounded.Alarm, "Arrive on time", "Without this, reminders can be a few minutes late.", "Allow", ::allowAlarms)
+                if (battery) PhoneFix(Icons.Rounded.BatterySaver, "Battery saving",
+                    "Set Battery to Unrestricted so reminders aren't stopped. On Xiaomi, Oppo and Vivo, allow Autostart too.", "Open", ::appInfo)
+            }
+        }
+        return
+    }
     if (!onTime) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             "Reminders can arrive a few minutes late. Allow \"Alarms & reminders\" to get them on time.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = {
-            open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${ctx.packageName}")))
-        }) { Text("Allow") }
+        TextButton(onClick = ::allowAlarms) { Text("Allow") }
     }
     if (battery) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             "Some phones stop reminders to save battery. In App info > Battery, choose Unrestricted (on Xiaomi, Oppo and Vivo also allow Autostart).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = {
-            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")))
-        }) { Text("App info") }
+        TextButton(onClick = ::appInfo) { Text("App info") }
     }
 }
+
+private val DUE_CHOICES = listOf(0 to "On the day", 1 to "1 day before", 2 to "2 days", 3 to "3 days", 5 to "5 days", 7 to "A week", 10 to "10 days")
 
 private fun ordinal(n: Int): String = n.toString() + when {
     n % 100 in 11..13 -> "th"

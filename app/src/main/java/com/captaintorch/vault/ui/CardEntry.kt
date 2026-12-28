@@ -61,26 +61,26 @@ internal fun EntrySheet(title: String, dismiss: () -> Unit, body: @Composable Co
 }
 
 @Composable
-internal fun CaptureSheet(dismiss: () -> Unit, choose: (CardInput) -> Unit) {
+internal fun CaptureSheet(dismiss: () -> Unit, editing: Boolean = false, choose: (CardInput) -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     fun pick(method: CardInput) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         choose(method)
     }
-    EntrySheet(if (scanning) "Scan card" else "Add bank card", dismiss) {
+    EntrySheet(if (scanning) "Scan card" else if (editing) "Autofill" else "Add bank card", dismiss) {
         AnimatedContent(scanning, label = "Photo options") { scan ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (scan) {
                     ScanGuide()
                     Method(Icons.Rounded.PhotoCamera, "Take a photo", "Keep all four corners in the frame") { pick(CardInput.CAMERA) }
                     Method(Icons.Rounded.PhotoLibrary, "Choose from gallery", "Select a photo of your card") { pick(CardInput.GALLERY) }
-                    TextButton(onClick = { scanning = false }, Modifier.align(Alignment.CenterHorizontally)) { Text("Other ways to add") }
+                    TextButton(onClick = { scanning = false }, Modifier.align(Alignment.CenterHorizontally)) { Text(if (editing) "Other ways" else "Other ways to add") }
                 } else {
                     Method(Icons.Rounded.Nfc, "Tap card", "Hold a contactless card to your phone") { pick(CardInput.TAP) }
                     Method(Icons.Rounded.DocumentScanner, "Scan card", "Use the camera or a saved photo") { scanning = true }
                     Method(Icons.Rounded.ContentPaste, "Paste details", "Fill from the clipboard") { pick(CardInput.PASTE) }
-                    Method(Icons.Rounded.Keyboard, "Enter manually", "Only the card number is required") { pick(CardInput.MANUAL) }
+                    if (!editing) Method(Icons.Rounded.Keyboard, "Enter manually", "Only the card number is required") { pick(CardInput.MANUAL) }
                 }
             }
         }

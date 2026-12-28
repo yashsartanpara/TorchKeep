@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.Redeem
@@ -753,7 +754,33 @@ private fun GiftRemindersDialog(open: Boolean, onDismiss: () -> Unit, onChanged:
         if (d.isNotEmpty() && !notificationsAllowed(ctx) && android.os.Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    VaultDialog(
+    // Days to go back to when reminders are switched on again
+    var lastDays by remember(open) { mutableStateOf(days.ifEmpty { GiftReminderPrefs.DEFAULT_DAYS.toSet() }) }
+    if (isModern) VaultDialog(
+        open && !pickTime, onDismiss, "Gift card reminders", // makes room for the clock
+        buttons = { PrimaryButton(onDismiss, Modifier.weight(1f)) { Text("Done") } },
+    ) {
+        val cs = MaterialTheme.colorScheme
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Know before a balance expires. Used cards are skipped.", Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+            VaultSwitch(days.isNotEmpty(), { on -> if (on) save(lastDays, at) else { lastDays = days; save(emptySet(), at) } }, "Gift card reminders")
+        }
+        if (days.isNotEmpty()) {
+            BlockTitle("Remind me before expiry")
+            DayGrid(days, REMIND_CHOICES) { d ->
+                val next = if (d in days) days - d else days + d
+                if (next.isNotEmpty()) lastDays = next
+                save(next, at)
+            }
+            TimeRow(timeText(at)) { pickTime = true }
+            if (msg != null && !notificationsAllowed(ctx)) PhoneFix(
+                Icons.Rounded.NotificationsOff, "Notifications are off", "Reminders can't show until you allow them.", "Allow",
+            ) { openNotificationSettings(ctx); onExternalLaunch() }
+            else ReminderHealth(onExternalLaunch)
+        }
+        PrivacyNote("Reminders use only the brand, balance and expiry date, kept encrypted. Never the code or PIN.")
+    } else VaultDialog(
         open, onDismiss, "Gift card reminders", icon = Icons.Rounded.Notifications,
         buttons = { TextButton(onClick = onDismiss) { Text("Done") } },
     ) {
@@ -786,10 +813,16 @@ private fun GiftRemindersDialog(open: Boolean, onDismiss: () -> Unit, onChanged:
         VaultDialog(
             true, { pickTime = false }, "Reminder time",
             buttons = {
-                TextButton(onClick = { pickTime = false }) { Text("Cancel") }
-                TextButton(onClick = { save(days, state.hour * 60 + state.minute); pickTime = false }) { Text("OK") }
+                val set = { save(days, state.hour * 60 + state.minute); pickTime = false }
+                if (isModern) {
+                    SoftButton({ pickTime = false }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Cancel") }
+                    PrimaryButton(set, Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Set time") }
+                } else {
+                    TextButton(onClick = { pickTime = false }) { Text("Cancel") }
+                    TextButton(onClick = set) { Text("OK") }
+                }
             },
-        ) { TimePicker(state) }
+        ) { TimePicker(state, if (isModern) Modifier.fillMaxWidth().padding(top = 10.dp) else Modifier) }
     }
 }
 
@@ -1354,7 +1387,31 @@ private fun CardRemindersDialog(open: Boolean, current: List<Int>?, onDismiss: (
     val ctx = LocalContext.current
     val defaults = remember(open) { GiftReminderPrefs.days(ctx) }
     var own by remember(open) { mutableStateOf(current?.toSet()) }
-    VaultDialog(
+    if (isModern) VaultDialog(
+        open, onDismiss, "Expiry reminders",
+        buttons = {
+            SoftButton(onDismiss, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Cancel") }
+            PrimaryButton({ onSave(own?.sorted()); onDismiss() }, Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Save") }
+        },
+    ) {
+        val mine = own
+        // 0 = as for all gift cards, 1 = days of its own, 2 = none
+        Segmented(listOf(Segment(0, "Default"), Segment(1, "Custom"), Segment(2, "Off")), if (mine == null) 0 else if (mine.isEmpty()) 2 else 1, { pick ->
+            own = when (pick) {
+                0 -> null
+                1 -> mine?.ifEmpty { null } ?: defaults.ifEmpty { GiftReminderPrefs.DEFAULT_DAYS }.toSet()
+                else -> emptySet()
+            }
+        }, Modifier.fillMaxWidth(), height = 44.dp)
+        if (mine != null && mine.isNotEmpty()) {
+            BlockTitle("Remind me before expiry")
+            DayGrid(mine, REMIND_CHOICES) { d -> own = if (d in mine) mine - d else mine + d }
+        } else Text(
+            if (mine != null) "No reminders for this card."
+            else "Same as all your gift cards: ${daysText(defaults).replaceFirstChar { it.lowercase() }}. To change that, tap the bell on the Gift cards screen.",
+            Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else VaultDialog(
         open, onDismiss, "Expiry reminders", icon = Icons.Rounded.Notifications,
         buttons = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
