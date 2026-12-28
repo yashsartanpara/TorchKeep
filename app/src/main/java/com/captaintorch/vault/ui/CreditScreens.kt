@@ -702,13 +702,16 @@ fun CreditListContent(
             ) {
                 item(key = "search") {
                     if (modern) {
-                        WalletControls(shown.size, query, { query = it }, searching,
+                        WalletControls(shown.size, cards.size, query, { query = it }, searching,
                             onSearch = { show ->
                                 tray = null
                                 if (show) searching = true else closeSearch()
                             },
                             type = typeFilter, onType = { typeFilter = it; tray = null },
-                            filtered = bankFilter != null || holderFilter != null,
+                            applied = listOfNotNull(
+                                bankFilter?.let { AppliedFilter(it) { bankFilter = null } },
+                                holderFilter?.let { AppliedFilter(it.ifBlank { "No name" }) { holderFilter = null } },
+                            ),
                             onOptions = { focus.clearFocus(); tray = null; look.dismissSwipeHint(); options = true },
                         )
                         if (stack) Spacer(Modifier.height(14.dp))
