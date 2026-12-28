@@ -172,6 +172,32 @@ First release of TorchKeep: an offline, encrypted vault for your credit cards an
 
 ## Release history
 
+**1.3.1** (versionCode 36, `../TorchKeep-1.3.1-build36-play.aab`), release name `1.3.1`, notes:
+```
+<en-IN>
+• Redeem on a gift card copies the code, puts the PIN in a notification and opens the brand's redeem page (Amazon, Flipkart, Google Play)
+• Already saved gift cards are no longer added twice: new details like amount, PIN or expiry fill in what's missing
+• Amazon Pay e-mails: every card found, with its amount
+• Amazon codes made of letters only are read
+</en-IN>
+```
+
+**1.3.0** (versionCode 35, `../TorchKeep-1.3.0-build35-play.aab`), release name `1.3.0`, notes:
+```
+<en-IN>
+• Debit cards: set a card as Credit or Debit; debit skips payment reminders
+• Search by bank, card name, cardholder or last four digits
+• Filter by card type, bank and cardholder
+• Share a gift card message or card photo to TorchKeep
+• Last four digits on stacked cards
+• Reads card numbers printed on two lines
+• Safer gift card PIN matching and backup imports
+• Fixed: unlock ignored after a fingerprint check
+• Fixed: empty backup if the vault locked mid-export
+Thanks krsambhav and Schoudhary023
+</en-IN>
+```
+
 **1.2.1** (versionCode 34, `../TorchKeep-1.2.1-build34-play.aab`), release name `1.2.1`, notes:
 ```
 <en-IN>
@@ -211,7 +237,7 @@ The real app blocks screenshots (FLAG_SECURE). Use the screenshot build `TorchKe
 
 - Build it with `./gradlew assembleShots` (output `app/build/outputs/apk/shots/app-shots.apk`). It installs as a separate app (`in.captaintorch.vault.shots`), so it never touches your real vault, and it allows screenshots.
 - Add **sample cards only** (for example 4111 1111 1111 1111, 5555 5555 5555 4444, any future expiry, a made-up name). Never screenshot real cards.
-- Suggested shots, in order: card list (card view), card details, add card (bank and card dropdown), compact list, gift cards, due date reminder, Classic and Ember themes.
+- Suggested shots, in order: card list (card view), card details, add card (bank and card dropdown), compact list, gift cards, due date reminder, CaptainTorch (Classic) and Ember themes.
 - Uninstall it when done. Never upload it to Play.
 
 ## Future builds

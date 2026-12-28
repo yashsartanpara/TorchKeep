@@ -51,11 +51,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share an SMS / email with gift card codes straight into the app -->
+            <!-- Share an SMS / email / CRED gift card message straight into the app. CRED shares an image with the
+                 text, so images are accepted too; only the shared text is read, never the image. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

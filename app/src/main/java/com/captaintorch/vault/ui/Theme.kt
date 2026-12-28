@@ -44,7 +44,7 @@ import com.captaintorch.vault.R
 
 enum class ThemeChoice(val label: String, val dark: Boolean = false) {
     SYSTEM("System"),
-    LIGHT("Light"), BEIGE("Beige"), CLASSIC("Classic"),
+    LIGHT("Light"), BEIGE("Beige"), CLASSIC("CaptainTorch"),
     DARK("Dark", true), EMBER("Ember", true), BLACK("Black", true);
 
     companion object {
@@ -64,7 +64,8 @@ enum class AccentChoice(val label: String, val light: Color, val dark: Color) {
     GRAPHITE("Graphite", Color(0xFF3F3F46), Color(0xFFD4D4D8)),
 }
 
-enum class FontChoice(val label: String) { JAKARTA("Plus Jakarta Sans"), INTER("Inter"), PHONE("Phone font") }
+/** Same fonts as TorchTrack; Inter (captaintorch.in's font) by default. All bundled, nothing fetched. */
+enum class FontChoice(val label: String) { INTER("Inter"), JAKARTA("Plus Jakarta Sans"), RUBIK("Rubik"), PHONE("Phone font") }
 
 enum class TextSize(val label: String, val scale: Float) { SMALL("Small", 0.93f), NORMAL("Default", 1f), LARGE("Large", 1.12f) }
 
@@ -106,7 +107,7 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
         private set
     var accent by mutableStateOf(read("accent", AccentChoice.DEFAULT))
         private set
-    var font by mutableStateOf(read("font", FontChoice.JAKARTA))
+    var font by mutableStateOf(read("font", FontChoice.INTER))
         private set
     var size by mutableStateOf(read("text_size", TextSize.NORMAL))
         private set
@@ -165,12 +166,12 @@ object Palettes {
     private fun warm(a: Float) = Color(0xFF463414).copy(alpha = a)
 
     private val Light = Palette(
-        ThemeChoice.LIGHT, Color.White, Color(0xFFF5F5F7), Color.White, Color(0xFFF0F0F3), Color(0xFFE6E6EA),
+        ThemeChoice.LIGHT, Color(0xFFF4F4F6), Color.White, Color.White, Color(0xFFEEEEF1), Color(0xFFE4E4E9),
         black(0.05f), black(0.095f), Color(0xFF17171A), Color(0xFF63636B), black(0.08f),
         Color(0xFFC73636), Color(0xFFFDEEEE), Color(0xFFB4470F), AccentChoice.DEFAULT.light,
     )
     private val Beige = Palette(
-        ThemeChoice.BEIGE, Color(0xFFF6F1E6), Color(0xFFEEE7D8), Color(0xFFFBF7EE), Color(0xFFEAE2D1), Color(0xFFE0D7C3),
+        ThemeChoice.BEIGE, Color(0xFFF6F1E6), Color.White, Color.White, Color(0xFFEFE8DA), Color(0xFFE4DBC8),
         warm(0.07f), warm(0.13f), Color(0xFF2A251E), Color(0xFF665C4E), warm(0.12f),
         Color(0xFFB23A2C), Color(0xFFF5DDD4), Color(0xFF9A3D0C), AccentChoice.DEFAULT.light,
     )
@@ -241,10 +242,12 @@ private fun variable(res: Int) = FontFamily(
 
 private val Jakarta = variable(R.font.plus_jakarta_sans)
 private val Inter = variable(R.font.inter)
+private val Rubik = variable(R.font.rubik)
 
 fun FontChoice.family(): FontFamily = when (this) {
     FontChoice.JAKARTA -> Jakarta
     FontChoice.INTER -> Inter
+    FontChoice.RUBIK -> Rubik
     FontChoice.PHONE -> FontFamily.Default
 }
 

@@ -1301,6 +1301,8 @@ fun CreditEditScreen(
     onBack: () -> Unit,
     onSave: (CreditCard, Boolean) -> Unit,
     onExternalLaunch: () -> Unit = {},
+    /** Read from a photo shared into TorchKeep: fills the new card's form once. */
+    initialScan: com.captaintorch.vault.parse.ScannedCard? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1413,6 +1415,8 @@ fun CreditEditScreen(
         else "$source filled the ${got.joinToString(", ")}. Check it before saving" +
             (if (num != null && cv == null) ", and add the CVV from the back of the card." else ".")
     }
+
+    LaunchedEffect(Unit) { initialScan?.let { fill(it.number, it.expMonth, it.expYear, it.holder, "Shared photo") } }
 
     /** Fills the form from copied text, e.g. number, expiry and CVV on 3 lines. */
     fun pasteFromClipboard() {

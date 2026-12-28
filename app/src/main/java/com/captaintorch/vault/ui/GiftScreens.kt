@@ -288,22 +288,30 @@ fun GiftListContent(
 
     // Redeem: Code / PIN (and Next card) buttons in a private notification, like Pay for credit cards
     var redeemQueue by remember { mutableStateOf(listOf<GiftCard>()) }
-    fun startRedeem(list: List<GiftCard>) {
+    var redeemOpensPage by remember { mutableStateOf(false) }
+    fun startRedeem(list: List<GiftCard>, openPage: Boolean) {
         if (list.isEmpty()) return
         // The first code goes on the clipboard at once: it's the first box of every redeem page
         SecureClipboard.copy(ctx, list.first().cardNumber, "Code")
+        val notified = RedeemSession.start(ctx, list)
+        // The Redeem button on a card also opens that brand's redeem page, when TorchKeep knows it
+        val url = if (openPage) GiftBrands.find(list.first().brand)?.redeemUrl else null
+        val opened = url != null && runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+        if (opened) onExternalLaunch()
         onToast(
             when {
-                !RedeemSession.start(ctx, list) -> "Code copied. Turn on TorchKeep notifications in Android settings to get the PIN there too."
+                !notified -> "Code copied. Turn on TorchKeep notifications in Android settings to get the PIN there too."
+                list.size == 1 && opened -> "Code copied. The PIN is in the notification shade."
                 list.size == 1 -> "Code copied. Pull down the notification shade for the PIN."
                 else -> "First code copied. The notification has PIN and Next card for all ${list.size}."
             },
         )
     }
-    val redeemPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startRedeem(redeemQueue) }
-    fun redeem(list: List<GiftCard>) {
+    val redeemPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startRedeem(redeemQueue, redeemOpensPage) }
+    fun redeem(list: List<GiftCard>, openPage: Boolean = false) {
         redeemQueue = list
-        if (RedeemSession.hasPermission(ctx)) startRedeem(list) else redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        redeemOpensPage = openPage
+        if (RedeemSession.hasPermission(ctx)) startRedeem(list, openPage) else redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     Box(Modifier.fillMaxSize().padding(pad)) {
@@ -461,7 +469,7 @@ fun GiftListContent(
                             FitRow(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), spacing = 6.dp, lastAtEnd = true) {
                                 CopyButton("Number") { SecureClipboard.copy(ctx, c.cardNumber, "Card number") }
                                 CopyButton("PIN", enabled = c.pin.isNotEmpty()) { SecureClipboard.copy(ctx, c.pin, "PIN") }
-                                CopyButton("Redeem", icon = Icons.Rounded.Redeem) { redeem(listOf(c)) }
+                                CopyButton("Redeem", icon = Icons.Rounded.Redeem) { redeem(listOf(c), openPage = true) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     UsedButton(c.used) { toggleUsed(c) }
                                     PinButton(c.pinned) { onTogglePin(c) }
@@ -654,7 +662,8 @@ fun GiftPasteScreen(
     LaunchedEffect(result.brand) { if (!brandTouched) brand = result.brand.orEmpty() }
 
     fun draftOf(p: ParsedCard) = drafts[p.cardNumber] ?: Draft(
-        selected = com.captaintorch.vault.security.NumberKeys.of(p.cardNumber) !in existingNumbers,
+        // Codes already saved stay ticked: saving only fills in their missing details (GiftMerge)
+        selected = true,
         pin = p.pin.orEmpty(),
         amount = p.amount?.let(Fmt::amountPlain).orEmpty(),
         expiry = p.expiry,
@@ -732,7 +741,7 @@ fun GiftPasteScreen(
                     },
                     enabled = selectedCount > 0,
                     label = when {
-                        singleDup -> "Save anyway"
+                        singleDup -> "Update saved card"
                         single -> "Save gift card"
                         else -> "Save $selectedCount card${if (selectedCount == 1) "" else "s"}"
                     },
@@ -821,7 +830,7 @@ fun GiftPasteScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text("Gift card found", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(Fmt.cardNumber(p.cardNumber), style = MaterialTheme.typography.titleMedium)
-                                    if (singleDup) Text("Already in your vault", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                    if (singleDup) Text("Already saved · only missing details are added", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             SuggestField(
@@ -886,7 +895,7 @@ fun GiftPasteScreen(
                                 if (mixed) { BrandTile(cardBrand(p).ifBlank { brand }, 32.dp); Spacer(Modifier.width(10.dp)) }
                                 Column(Modifier.weight(1f)) {
                                     Text(Fmt.cardNumber(p.cardNumber), style = MaterialTheme.typography.titleMedium)
-                                    if (dup) Text("Already in your vault", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                    if (dup) Text("Already saved · only missing details are added", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             if (mixed) {

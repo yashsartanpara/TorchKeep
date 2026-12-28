@@ -31,6 +31,7 @@ object GiftCardParser {
     private val GROUPED_RE = Regex("""(?<![A-Za-z0-9-])([A-Z0-9]{4}(?:( |-)[A-Z0-9]{4})(?:\2[A-Z0-9]{4}){2,3})(?![A-Za-z0-9-])""", IC)
     /** "Voucher code: …", "Claim code - …", "Gift card no …": any 10 to 20 character code after such a label. */
     private val CODE_LABEL = Regex("""(?:voucher|gift ?card|e-?gift|egv|claim|redemption|redeem|promo|gift|card)\s*(?:code|no\.?|number|#)\s*(?:is)?\s*[:\-–]?\s*""", IC)
+    private val CODE_WORD = Regex("""code""", IC)
     private val CODE_TOKEN = Regex("""[A-Z0-9]+""", IC)
     private val NOT_CODE = setOf("PIN", "VALID", "VALIDITY", "EXPIRY", "EXPIRES", "EXP", "AMOUNT", "VALUE", "RS", "INR", "AND", "IS", "FOR", "OF", "WORTH", "CODE", "BALANCE")
     private val BARE_PIN = Regex("""(?<!\d)(\d{6})(?!\d)""")
@@ -55,6 +56,7 @@ object GiftCardParser {
         """\b(?:regd|office|address|road|street|nagar|floor|building|district|delivery|shipping|india|delhi|mumbai|bangalore|bengaluru|chennai|hyderabad|kolkata|pune|gurgaon|gurugram|noida|ahmedabad|jaipur)\b""", IC,
     )
     private val PINCODE_BEFORE = Regex("""pin[\s-]*code[^A-Za-z0-9]*$""", IC)
+    private val ALNUM_PIN = Regex("""(?:\bpin|password|\bpwd)\b[^A-Za-z0-9\n]{0,6}([A-Z0-9][A-Z0-9-]{2,22}[A-Z0-9])(?![A-Za-z0-9])""", IC)
     /** "PIN: " / "Pin -" / "Password" immediately before a number means that number is a PIN. */
     private val PIN_LABEL_BEFORE = Regex("""(?:\bpin|password|\bpwd)\b[^A-Za-z0-9]{0,6}$""", IC)
 
@@ -64,6 +66,8 @@ object GiftCardParser {
     private val LABEL_AMT = Regex("""(?:amount|value|denomination|balance|worth)[^0-9\n]{0,20}?([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", IC)
 
     private val BRANDS: List<Pair<String, Regex>> = listOf(
+        // The specific name when the message gives it; GiftBrands.find still maps both to Amazon's colours and redeem page
+        "Amazon Shopping Voucher" to """\bamazon shopping vouchers?""", "Amazon Pay" to """\bamazon ?pay\b""",
         "Amazon" to """\bamazon|\bamzn""", "Flipkart" to """\bflipkart""", "Myntra" to """\bmyntra""",
         "Ajio" to """\bajio""", "Swiggy" to """\bswiggy""", "Zomato" to """\bzomato""",
         "Blinkit" to """\bblinkit""", "Zepto" to """\bzepto""", "BigBasket" to """\bbig ?basket""",
@@ -96,19 +100,23 @@ object GiftCardParser {
         val hits = mutableListOf<Hit>()
         val seen = HashSet<String>()
         val spans = mutableListOf<Span>() // every mention of a card, repeats included
+        val codeLabelled = HashSet<String>() // found after "Gift code:", "Voucher code:" and the like
 
         // Amazon emails pair a claim code (XXXX-XXXXXX-XXXXX) with an all-digit 16-number PIN.
         // That PIN is not a card, so all-digit 16-numbers are dropped whenever claim codes are present.
-        val hasClaimCodes = DASHED_RE.containsMatchIn(text)
-        fun isPinNotCard(v: String, line: String, col: Int): Boolean =
-            v.all(Char::isDigit) && (hasClaimCodes || PIN_LABEL_BEFORE.containsMatchIn(line.substring(0, col)))
+        // Only near a claim code (same row or the 2 lines around it): a CRED chat can mix Amazon claim codes with
+        // other brands' 16-digit card numbers, and those must stay cards.
+        val claimLines = lines.indices.filter { DASHED_RE.containsMatchIn(lines[it]) }
+        fun nearClaim(li: Int) = claimLines.any { kotlin.math.abs(it - li) <= 2 }
+        fun isPinNotCard(v: String, li: Int, col: Int): Boolean =
+            v.all(Char::isDigit) && (nearClaim(li) || PIN_LABEL_BEFORE.containsMatchIn(lines[li].substring(0, col)))
 
         // Phase 1 (structural): packed web-copied text like "QWIKBN81VER16328Card PINAmount119207"
         for (m in STRUCT_RE.findAll(text)) {
             val v = m.groupValues[1].uppercase()
             if (v.none(Char::isDigit)) continue
             val li = lineOf(m.range.first)
-            if (isPinNotCard(v, lines[li], m.range.first - lineStarts[li])) continue
+            if (isPinNotCard(v, li, m.range.first - lineStarts[li])) continue
             val col = m.range.first - lineStarts[li]
             spans += Span(v, li, col, col + v.length)
             if (seen.add(v)) hits += Hit(v, li, m.groupValues[2])
@@ -118,19 +126,20 @@ object GiftCardParser {
         lines.forEachIndexed { li, line ->
             for (m in CARD_RE.findAll(line)) {
                 val v = m.groupValues[1].uppercase()
-                if (v.any(Char::isDigit) && !isPinNotCard(v, line, m.range.first)) {
+                if (v.any(Char::isDigit) && !isPinNotCard(v, li, m.range.first)) {
                     spans += Span(v, li, m.range.first, m.range.last + 1)
                 }
             }
             for (m in DASHED_RE.findAll(line)) {
+                // The 4-6-4 capitals shape is specific enough on its own: Amazon codes can be all letters
                 val v = m.groupValues[1]
-                if (v.any(Char::isDigit)) spans += Span(v, li, m.range.first, m.range.last + 1)
+                spans += Span(v, li, m.range.first, m.range.last + 1)
             }
             // Spaced or dashed groups of 4, saved without the gaps
             for (m in GROUPED_RE.findAll(line)) {
                 val v = m.groupValues[1].replace(" ", "").replace("-", "").uppercase()
                 if (DASHED_RE.matches(m.groupValues[1])) continue
-                if (v.any(Char::isDigit) && v !in seen && !isPinNotCard(v, line, m.range.first)) spans += Span(v, li, m.range.first, m.range.last + 1)
+                if (v.any(Char::isDigit) && v !in seen && !isPinNotCard(v, li, m.range.first)) spans += Span(v, li, m.range.first, m.range.last + 1)
             }
             // A labelled code of another length (Amazon Shopping Voucher, Google Play), up to the next word that isn't part of it
             for (m in CODE_LABEL.findAll(line)) {
@@ -147,8 +156,9 @@ object GiftCardParser {
                 }
                 val v = sb.toString()
                 if (v.length in 10..20 && v.any(Char::isDigit) && v.any(Char::isLetter) || v.length == 16 && v.all(Char::isDigit)) {
-                    if (v !in seen && spans.none { it.line == li && it.value.replace("-", "") == v } && !isPinNotCard(v, line, m.range.last + 1)) {
+                    if (v !in seen && spans.none { it.line == li && it.value.replace("-", "") == v } && !isPinNotCard(v, li, m.range.last + 1)) {
                         spans += Span(v, li, m.range.last + 1, end)
+                        if (CODE_WORD.containsMatchIn(m.value)) codeLabelled += v
                     }
                 }
             }
@@ -160,13 +170,30 @@ object GiftCardParser {
             hits += Hit(value, at.first().line, if ('-' in value) null else pins.find(at))
         }
 
+        // "Gift Card Number: 6004…" then "Gift Code: Q87J…" (Uber, Woohoo): the code is that card's PIN, not a second card
+        run {
+            val sorted = hits.sortedBy { it.line }
+            val merged = mutableListOf<Hit>()
+            for (h in sorted) {
+                val prev = merged.lastOrNull()
+                if (h.value in codeLabelled && prev != null && prev.pin == null && '-' !in prev.value &&
+                    prev.value !in codeLabelled && h.line - prev.line in 0..3
+                ) {
+                    merged[merged.size - 1] = Hit(prev.value, prev.line, h.value)
+                } else merged += h
+            }
+            hits.clear(); hits += merged
+        }
+
         val cardLines = hits.map { it.line }.toHashSet()
-        var cards = hits.sortedBy { it.line }.map { h ->
+        var cards = hits.sortedBy { it.line }.map { h0 ->
+            val h = if (h0.pin == null && '-' !in h0.value) Hit(h0.value, h0.line, alnumPin(lines, h0, cardLines)) else h0
             val masks = listOfNotNull(h.value, h.pin)
             ParsedCard(
                 cardNumber = h.value,
                 pin = h.pin,
-                amount = nearby(lines, h.line, cardLines) { l, same -> amountIn(mask(l, masks), same) },
+                // Amazon e-mails put "₹ 5000.00" about 7 lines above the code, so the amount looks further back
+                amount = nearby(lines, h.line, cardLines, back = 10) { l, same -> amountIn(mask(l, masks), same) },
                 expiry = nearby(lines, h.line, cardLines) { l, same -> expiryIn(mask(l, masks), same) },
             )
         }
@@ -313,16 +340,16 @@ object GiftCardParser {
     }
 
     /**
-     * Looks on the card's own line, then forward, then backward (max 4 lines each way),
+     * Looks on the card's own line, then forward (max 4 lines), then backward (4 lines, or [back]),
      * never crossing into another card's line so card 2 doesn't steal card 1's details.
      */
-    private fun <T> nearby(lines: List<String>, li: Int, cardLines: Set<Int>, probe: (String, Boolean) -> T?): T? {
+    private fun <T> nearby(lines: List<String>, li: Int, cardLines: Set<Int>, back: Int = 4, probe: (String, Boolean) -> T?): T? {
         probe(lines[li], true)?.let { return it }
         for (i in li + 1..minOf(li + 4, lines.size - 1)) {
             if (i in cardLines) break
             probe(lines[i], false)?.let { return it }
         }
-        for (i in li - 1 downTo maxOf(li - 4, 0)) {
+        for (i in li - 1 downTo maxOf(li - back, 0)) {
             if (i in cardLines) break
             probe(lines[i], false)?.let { return it }
         }
@@ -348,14 +375,48 @@ object GiftCardParser {
         return null
     }
 
-    /** The brand named first on this line, if any. */
-    private fun brandInLine(line: String): String? =
-        BRANDS.mapNotNull { (name, re) -> re.find(line)?.let { name to it.range.first } }.minByOrNull { it.second }?.first
+    /** "PIN: SVFGUV8VUEPAB": a PIN of letters and digits after the card, on its line or the next 3 (not past another card). */
+    private fun alnumPin(lines: List<String>, h: Hit, cardLines: Set<Int>): String? {
+        for (i in h.line..minOf(h.line + 3, lines.size - 1)) {
+            if (i != h.line && i in cardLines) break
+            val line = if (i == h.line) lines[i].replace(h.value, " ".repeat(h.value.length)) else lines[i]
+            ALNUM_PIN.find(line)?.groupValues?.get(1)
+                ?.takeIf { p -> p.any(Char::isDigit) && p.any(Char::isLetter) && !DASHED_RE.matches(p) }
+                ?.let { return it }
+        }
+        return null
+    }
 
-    private fun detectBrand(text: String): String? =
-        BRANDS.map { (name, re) -> name to re.findAll(text).count() }
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }?.first
+    /** The brand named first on this line, if any. */
+    private class BrandHit(val name: String, val at: Int, val length: Int)
+
+    /** Known brands in [line]: at each place only the longest name ("Amazon Pay", not also "Amazon"). */
+    private fun knownBrands(line: String): List<BrandHit> =
+        BRANDS.flatMap { (name, re) -> re.findAll(line).map { BrandHit(name, it.range.first, it.value.length) } }
+            .groupBy { it.at }.values.map { same -> same.maxBy { it.length } }
+            .sortedBy { it.at }
+
+    /** "a ₹10000 Uber gift card", "Uber Gift Card": a brand TorchKeep doesn't list, as the message writes it. */
+    private val AMOUNT_BRAND = Regex(
+        """(?:₹|\b(?i:rs)\.?|\b(?i:inr))\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?\s+(?:(?i:worth)\s+)?([A-Z0-9][\w'&.+]*(?:\s+[A-Z0-9][\w'&.+]*){0,3})\s+(?i:e-?)?(?i:gift\s*(?:card|voucher)|voucher)""",
+    )
+    private val TITLE_BRAND = Regex(
+        """^\W*([A-Z0-9][\w'&.+]*(?:\s+[A-Z0-9][\w'&.+]*){0,3})\s+(?:E-?)?(?:Gift\s+(?:Card|Voucher)|GIFT\s+(?:CARD|VOUCHER)|Voucher)\b""",
+    )
+    private val NOT_BRAND = setOf("YOUR", "THE", "A", "AN", "THIS", "MY", "NEW", "DIGITAL", "E", "HERE", "GIFT", "FREE", "ONE", "CRED")
+
+    private fun namedBrand(line: String): String? =
+        (AMOUNT_BRAND.find(line) ?: TITLE_BRAND.find(line))?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.uppercase() !in NOT_BRAND && it.split(Regex("\\s+")).first().uppercase() !in NOT_BRAND && it.any(Char::isLetter) }
+
+    /** The brand named first on this line: a known one, else one written like "a ₹500 Uber gift card". */
+    private fun brandInLine(line: String): String? = knownBrands(line).firstOrNull()?.name ?: namedBrand(line)
+
+    private fun detectBrand(text: String): String? {
+        val known = text.lines().flatMap(::knownBrands).groupingBy { it.name }.eachCount()
+        if (known.isNotEmpty()) return known.maxBy { it.value }.key
+        return text.lines().mapNotNull(::namedBrand).groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
 }
 
 internal object Dates {

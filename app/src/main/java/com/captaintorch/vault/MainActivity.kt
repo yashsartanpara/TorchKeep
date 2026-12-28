@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -63,6 +64,8 @@ class MainActivity : FragmentActivity() {
 
     private var gate by mutableStateOf<Gate>(Gate.Locked)
     private var sharedText by mutableStateOf<String?>(null)
+    /** A photo shared in (gallery, CRED): read for a gift card or card number once the vault is open. */
+    private var sharedImage by mutableStateOf<android.net.Uri?>(null)
     private var autoLock by mutableStateOf(AutoLock.IMMEDIATELY)
     private lateinit var appearance: Appearance
     private val ripple = ThemeRipple()
@@ -116,6 +119,7 @@ class MainActivity : FragmentActivity() {
         runCatching { java.io.File(cacheDir, "scans").deleteRecursively() }
         keyguard = getSystemService(KeyguardManager::class.java)
         sharedText = sharedTextFrom(intent)
+        if (sharedText == null) sharedImage = sharedImageFrom(intent)
         gate = if (keyguard.isDeviceSecure) Gate.Locked else Gate.NoScreenLock
 
         appearance = Appearance(this)
@@ -140,6 +144,8 @@ class MainActivity : FragmentActivity() {
                                     repo = repo,
                                     sharedText = sharedText,
                                     onSharedConsumed = { sharedText = null },
+                                    sharedImage = sharedImage,
+                                    onSharedImageConsumed = { sharedImage = null },
                                     onLock = {
                                         com.captaintorch.vault.pay.PaySession.end(this@MainActivity)
                                         com.captaintorch.vault.pay.RedeemSession.end(this@MainActivity)
@@ -187,7 +193,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        sharedTextFrom(intent)?.let { sharedText = it }
+        val text = sharedTextFrom(intent)
+        if (text != null) sharedText = text else sharedImageFrom(intent)?.let { sharedImage = it }
     }
 
     override fun onStart() {
@@ -400,11 +407,29 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Text shared from another app (CRED, SMS, email). Apps like CRED send the gift card message with an image
+     * attached: then the text is used and the image is ignored.
+     * Styled text arrives as a CharSequence, which getStringExtra would drop.
+     */
     private fun sharedTextFrom(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
-        val body = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        return listOf(subject, body).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString().orEmpty()
+        val body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val text = listOf(subject, body).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        if (text == null && sharedImageFrom(intent) == null) {
+            Toast.makeText(this, "Nothing to read here. Share the gift card message or a photo of the card.", Toast.LENGTH_LONG).show()
+        }
+        return text
+    }
+
+    /** The photo in a share, when there's no text. Only read on the phone (ML Kit, offline) and never saved. */
+    private fun sharedImageFrom(intent: Intent?): android.net.Uri? {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return null
+        @Suppress("DEPRECATION")
+        val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        return uri?.takeIf { it.scheme == "content" }
     }
 
     companion object {

@@ -118,7 +118,7 @@ import java.time.LocalDate
 sealed interface Screen {
     data object Home : Screen
     data class CreditDetail(val id: String) : Screen
-    data class CreditEdit(val id: String?) : Screen
+    data class CreditEdit(val id: String?, val scan: com.captaintorch.vault.parse.ScannedCard? = null) : Screen
     data class GiftPaste(val text: String) : Screen
     data class GiftDetail(val id: String) : Screen
     data class GiftEdit(val id: String?) : Screen
@@ -137,6 +137,8 @@ fun VaultApp(
     repo: VaultRepository,
     sharedText: String?,
     onSharedConsumed: () -> Unit,
+    sharedImage: Uri? = null,
+    onSharedImageConsumed: () -> Unit = {},
     onLock: () -> Unit,
     onExternalLaunch: () -> Unit,
     strongBox: Boolean,
@@ -182,6 +184,21 @@ fun VaultApp(
             tab = Tab.GIFT
             stack = listOf(Screen.Home, Screen.GiftPaste(sharedText))
             onSharedConsumed()
+        }
+    }
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(sharedImage, active) {
+        val uri = sharedImage ?: return@LaunchedEffect
+        if (!active) return@LaunchedEffect
+        onSharedImageConsumed()
+        toast("Reading the photo…")
+        val lines = runCatching { withContext(Dispatchers.Default) { com.captaintorch.vault.parse.CardScanner.readLines(appCtx, uri) } }
+            .onFailure { ErrorLog.record(appCtx, "Shared photo", it) }.getOrNull()
+        if (lines == null) { toast("Couldn't open that photo. Try sharing it again."); return@LaunchedEffect }
+        when (val found = com.captaintorch.vault.parse.SharedPhoto.classify(lines)) {
+            is com.captaintorch.vault.parse.SharedPhoto.Found.Gift -> { tab = Tab.GIFT; stack = listOf(Screen.Home, Screen.GiftPaste(found.text)) }
+            is com.captaintorch.vault.parse.SharedPhoto.Found.Card -> { tab = Tab.CREDIT; stack = listOf(Screen.Home, Screen.CreditEdit(null, found.scan)) }
+            null -> toast("No gift card or card number found in that photo.")
         }
     }
     BackHandler(enabled = active && stack.size > 1) { pop() }
@@ -263,6 +280,7 @@ fun VaultApp(
                                 }
                             },
                             onExternalLaunch = onExternalLaunch,
+                            initialScan = s.scan,
                         )
                     }
 
@@ -276,8 +294,15 @@ fun VaultApp(
                         onManual = { if (here == stack) stack = stack.dropLast(1) + Screen.GiftEdit(null) },
                         onSave = { cards ->
                             if (here == stack) {
-                                repo.addGifts(cards); tab = Tab.GIFT; home()
-                                toast("Saved ${cards.size} gift card${if (cards.size == 1) "" else "s"}")
+                                val r = repo.addGifts(cards); tab = Tab.GIFT; home()
+                                fun n(k: Int) = "$k gift card${if (k == 1) "" else "s"}"
+                                toast(
+                                    listOfNotNull(
+                                        r.added.takeIf { it > 0 }?.let { "Saved ${n(it)}" },
+                                        r.updated.takeIf { it > 0 }?.let { "updated ${n(it)} already saved" },
+                                        r.skipped.takeIf { it > 0 }?.let { "skipped $it already saved" },
+                                    ).joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Already saved" },
+                                )
                             }
                         },
                     )

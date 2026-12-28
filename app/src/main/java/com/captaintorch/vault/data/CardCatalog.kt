@@ -52,11 +52,13 @@ object CardCatalog {
             "Axis Bank", listOf("Axis", "Citi", "Citibank"),
             listOf(
                 "Reserve", "Burgundy Private", "Magnus", "Magnus for Burgundy", "Atlas", "Horizon", "Olympus", "Primus",
-                "Select", "Privilege", "Privilege Amex", "Rewards", "MyZone", "Neo", "ACE", "Cashback", "Flipkart",
-                "Airtel", "IndianOil", "IndianOil RuPay", "IndiGo", "IndiGo Premium", "Samsung Signature", "Samsung Infinite",
+                "Select", "Privilege", "Privilege Easy", "Privilege Amex", "Rewards", "MyZone", "MY Zone Easy", "Neo", "ACE",
+                "Cashback", "Flipkart", "Flipkart SuperElite", "Airtel", "IndianOil", "IndianOil RuPay", "IndianOil Premium",
+                "IndianOil Easy", "IndiGo", "IndiGo Premium", "Miles & More World", "Miles & More World Select", "Scapia",
+                "Google Pay Flex", "Samsung Signature", "Samsung Infinite",
                 "Vistara", "Vistara Signature", "Vistara Infinite", "SpiceJet Voyage", "SpiceJet Voyage Black",
-                "Shoppers Stop", "LIC Platinum", "LIC Signature", "My Wings", "Pride Platinum", "Pride Signature", "Aura",
-                "Freecharge", "Freecharge Plus", "Supermoney RuPay", "Kiwi", "Fibe", "Insta Easy",
+                "Shoppers Stop", "LIC Platinum", "LIC Signature", "LIC RuPay", "My Wings", "Pride Platinum", "Pride Signature",
+                "Aura", "Freecharge", "Freecharge Plus", "Supermoney RuPay", "Kiwi", "Kwik", "Fibe", "Insta Easy",
                 // Citi cards migrated to Axis
                 "Citi Prestige", "Citi PremierMiles", "Citi Rewards", "Citi Cashback", "IndianOil Citi",
             ),
