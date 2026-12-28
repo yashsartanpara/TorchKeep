@@ -112,3 +112,43 @@ object GiftBrands {
 
     private fun norm(s: String) = s.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
 }
+
+/**
+ * Saving gift cards whose code is already in the vault (or twice in one paste): the saved card is kept
+ * and only its missing details are filled in from the new one. Nothing saved is overwritten, so spends,
+ * notes and edits stay as they are. A duplicate that adds nothing is skipped.
+ */
+object GiftMerge {
+    data class Result(val cards: List<GiftCard>, val added: Int, val updated: Int, val skipped: Int)
+
+    /** Spaces and dashes ignored, any case: "ab1c-defghj-kl2m" and "AB1CDEFGHJKL2M" are one code. */
+    fun key(number: String) = number.filter { it.isLetterOrDigit() }.uppercase()
+
+    fun merge(saved: List<GiftCard>, incoming: List<GiftCard>): Result {
+        val out = saved.toMutableList()
+        val at = HashMap<String, Int>()
+        saved.forEachIndexed { i, c -> at.putIfAbsent(key(c.cardNumber), i) }
+        val updatedIds = HashSet<String>()
+        var added = 0; var skipped = 0
+        for (n in incoming) {
+            val k = key(n.cardNumber)
+            val i = at[k]
+            if (i == null) { at[k] = out.size; out += n; added++; continue }
+            val old = out[i]
+            val next = fillMissing(old, n)
+            if (next == old) skipped++ else { out[i] = next; if (i < saved.size) updatedIds += old.id }
+        }
+        return Result(out, added, updatedIds.size, skipped)
+    }
+
+    private fun fillMissing(old: GiftCard, n: GiftCard) = old.copy(
+        brand = if (old.brand.isBlank() || old.brand == "Gift card") n.brand.ifBlank { old.brand } else old.brand,
+        pin = old.pin.ifBlank { n.pin },
+        amount = old.amount ?: n.amount,
+        expiry = old.expiry ?: n.expiry,
+        notes = old.notes.ifBlank { n.notes },
+        paid = old.paid ?: n.paid,
+        boughtFrom = old.boughtFrom.ifBlank { n.boughtFrom },
+        paidWith = old.paidWith.ifBlank { n.paidWith },
+    )
+}

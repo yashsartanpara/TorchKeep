@@ -6,6 +6,7 @@ import com.captaintorch.vault.diag.ErrorLog
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Favorite
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.EnterExitState
@@ -24,6 +25,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.withTimeoutOrNull
+import android.provider.DocumentsContract
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -121,10 +123,12 @@ import com.captaintorch.vault.data.VaultJson
 import com.captaintorch.vault.data.VaultRepository
 import com.captaintorch.vault.security.AutoLock
 import com.captaintorch.vault.security.NumberKeys
+import com.captaintorch.vault.security.Session
 import com.captaintorch.vault.security.rememberReauth
 import com.captaintorch.vault.security.BackupCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -132,7 +136,12 @@ import java.time.LocalDate
 sealed interface Screen {
     data object Home : Screen
     data class CreditDetail(val id: String) : Screen
-    data class CreditEdit(val id: String?, val method: CardInput = CardInput.MANUAL) : Screen
+    data class CreditEdit(
+        val id: String?,
+        val method: CardInput = CardInput.MANUAL,
+        /** Read from a photo shared into TorchKeep. */
+        val scan: com.captaintorch.vault.parse.ScannedCard? = null,
+    ) : Screen
     data class GiftPaste(val text: String, val method: GiftInput? = null) : Screen
     data object Settings : Screen
     data class GiftDetail(val id: String) : Screen
@@ -152,6 +161,8 @@ fun VaultApp(
     repo: VaultRepository,
     sharedText: String?,
     onSharedConsumed: () -> Unit,
+    sharedImage: Uri? = null,
+    onSharedImageConsumed: () -> Unit = {},
     onLock: () -> Unit,
     onExternalLaunch: () -> Unit,
     strongBox: Boolean,
@@ -214,7 +225,7 @@ fun VaultApp(
     val appearance = LocalAppearance.current
     SideEffect { LauncherIcon.hold = stack.size > 1 }
     var tour by remember { mutableStateOf(false) }
-    val tourReady = active && modern && appearance.tourDue && ignition.apply == null && stack.size == 1 && sharedText == null && !capture && !giftCapture
+    val tourReady = active && modern && appearance.tourDue && ignition.apply == null && stack.size == 1 && sharedText == null && sharedImage == null && !capture && !giftCapture
     LaunchedEffect(tourReady) {
         if (tourReady) { delay(700); tour = true } // the new home screen is seen first
     }
@@ -243,6 +254,22 @@ fun VaultApp(
             tab = Tab.GIFT
             stack = listOf(Screen.Home, Screen.GiftPaste(sharedText))
             onSharedConsumed()
+        }
+    }
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(sharedImage, active) {
+        val uri = sharedImage ?: return@LaunchedEffect
+        if (!active) return@LaunchedEffect
+        toast("Reading the photo…")
+        val lines = runCatching { withContext(Dispatchers.Default) { com.captaintorch.vault.parse.CardScanner.readLines(appCtx, uri) } }
+            .onFailure { if (it !is kotlinx.coroutines.CancellationException) ErrorLog.record(appCtx, "Shared photo", it) }.getOrNull()
+        ensureActive() // locked meanwhile: read again after unlocking
+        onSharedImageConsumed() // only now: this effect starts over, and would stop the reading, when the photo changes
+        if (lines == null) { toast("Couldn't open that photo. Try sharing it again."); return@LaunchedEffect }
+        when (val found = com.captaintorch.vault.parse.SharedPhoto.classify(lines)) {
+            is com.captaintorch.vault.parse.SharedPhoto.Found.Gift -> { tab = Tab.GIFT; stack = listOf(Screen.Home, Screen.GiftPaste(found.text)) }
+            is com.captaintorch.vault.parse.SharedPhoto.Found.Card -> { tab = Tab.CREDIT; stack = listOf(Screen.Home, Screen.CreditEdit(null, scan = found.scan)) }
+            null -> toast("No gift card or card number found in that photo.")
         }
     }
     BackHandler(enabled = active && stack.size > 1) { pop() }
@@ -358,6 +385,7 @@ fun VaultApp(
                                 }
                             },
                             onExternalLaunch = onExternalLaunch,
+                            initialScan = s.scan,
                         )
                     }
 
@@ -371,8 +399,15 @@ fun VaultApp(
                         onManual = { if (here == stack) stack = stack.dropLast(1) + Screen.GiftEdit(null) },
                         onSave = { cards ->
                             if (here == stack) {
-                                repo.addGifts(cards); tab = Tab.GIFT; home()
-                                toast("Saved ${cards.size} gift card${if (cards.size == 1) "" else "s"}")
+                                val r = repo.addGifts(cards); tab = Tab.GIFT; home()
+                                fun n(k: Int) = "$k gift card${if (k == 1) "" else "s"}"
+                                toast(
+                                    listOfNotNull(
+                                        r.added.takeIf { it > 0 }?.let { "Saved ${n(it)}" },
+                                        r.updated.takeIf { it > 0 }?.let { "updated ${n(it)} already saved" },
+                                        r.skipped.takeIf { it > 0 }?.let { "skipped $it already saved" },
+                                    ).joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Already saved" },
+                                )
                             }
                         },
                     )
@@ -427,11 +462,11 @@ fun VaultApp(
                 }
             }
 
-            if (!modern) ExperienceInvite(active && stack.size == 1 && sharedText == null, ::goModern)
+            if (!modern) ExperienceInvite(active && stack.size == 1 && sharedText == null && sharedImage == null, ::goModern)
             if (modern) {
                 fun end() { tour = false; appearance.tourDone() }
                 QuickTour(
-                    tour && active, empty = data.creditCards.isEmpty() && data.giftCards.isEmpty(),
+                    tour && active && stack.size == 1, empty = data.creditCards.isEmpty() && data.giftCards.isEmpty(),
                     onSkip = { end(); toast("The tour is in Settings if you want it later") },
                     onDone = ::end, onAdd = { end(); tab = Tab.CREDIT; capture = true },
                 )
@@ -510,11 +545,30 @@ private fun HomeScreen(
     var askExportPass by remember { mutableStateOf(false) }
     var importUri by remember { mutableStateOf<Uri?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // The vault locked while the file picker was open, so nothing was saved: say so after the next unlock.
+    var exportInterrupted by remember { mutableStateOf(false) }
+    val active = LocalVaultActive.current
+    LaunchedEffect(active, exportInterrupted) {
+        if (!active) {
+            exportPass?.fill('\u0000')
+            exportPass = null
+        } else if (exportInterrupted) {
+            exportInterrupted = false
+            onToast("Backup not saved because the vault locked. Export it again.")
+        }
+    }
 
     val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val pass = exportPass
         exportPass = null
-        if (uri == null || pass == null) { pass?.fill('\u0000'); return@rememberLauncherForActivityResult }
+        if (uri == null) { pass?.fill('\u0000'); return@rememberLauncherForActivityResult }
+        // Locked while the picker was open: stop before touching the file, which may be an older, good backup.
+        if (pass == null || !Session.isOpen) {
+            pass?.fill('\u0000')
+            exportInterrupted = true
+            scope.launch { withContext(Dispatchers.IO) { deleteIfEmpty(ctx, uri) } }
+            return@rememberLauncherForActivityResult
+        }
         busy = true
         scope.launch {
             val ok = runCatching {
@@ -829,6 +883,14 @@ private fun AnimatedContentScope.rememberReveal(moving: Boolean): PageReveal {
     val live = rememberUpdatedState(moving)
     return remember(hero, rest) {
         PageReveal(derivedStateOf { if (live.value) hero.value else 1f }, derivedStateOf { if (live.value) rest.value else 1f })
+    }
+}
+
+/** Removes the empty file the picker made for a backup that was never written. A file with anything in it is kept. */
+private fun deleteIfEmpty(ctx: Context, uri: Uri) {
+    runCatching {
+        val size = ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+        if (size == 0L) DocumentsContract.deleteDocument(ctx.contentResolver, uri)
     }
 }
 

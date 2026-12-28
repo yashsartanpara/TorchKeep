@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -61,11 +62,12 @@ import javax.crypto.Cipher
 class VaultActivity : FragmentActivity() {
 
     private lateinit var repo: VaultRepository
-    private lateinit var prompt: BiometricPrompt
     private lateinit var keyguard: KeyguardManager
 
     private var gate by mutableStateOf<Gate>(Gate.Locked)
     private var sharedText by mutableStateOf<String?>(null)
+    /** A photo shared in (gallery, CRED): read for a gift card or card number once the vault is open. */
+    private var sharedImage by mutableStateOf<android.net.Uri?>(null)
     private var autoLock by mutableStateOf(AutoLock.IMMEDIATELY)
     private lateinit var appearance: Appearance
     private val ripple = ThemeRipple()
@@ -119,8 +121,8 @@ class VaultActivity : FragmentActivity() {
         // A card photo left behind by a scan that was cut short (app closed mid-scan)
         runCatching { java.io.File(cacheDir, "scans").deleteRecursively() }
         keyguard = getSystemService(KeyguardManager::class.java)
-        prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), authCallback)
         sharedText = sharedTextFrom(intent)
+        if (sharedText == null) sharedImage = sharedImageFrom(intent)
         gate = if (keyguard.isDeviceSecure) Gate.Locked else Gate.NoScreenLock
 
         appearance = Appearance(this)
@@ -145,6 +147,8 @@ class VaultActivity : FragmentActivity() {
                                     repo = repo,
                                     sharedText = sharedText,
                                     onSharedConsumed = { sharedText = null },
+                                    sharedImage = sharedImage,
+                                    onSharedImageConsumed = { sharedImage = null },
                                     onLock = {
                                         com.captaintorch.vault.pay.PaySession.end(this@VaultActivity)
                                         com.captaintorch.vault.pay.RedeemSession.end(this@VaultActivity)
@@ -196,7 +200,8 @@ class VaultActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        sharedTextFrom(intent)?.let { sharedText = it }
+        val text = sharedTextFrom(intent)
+        if (text != null) sharedText = text else sharedImageFrom(intent)?.let { sharedImage = it }
     }
 
     override fun onStart() {
@@ -327,7 +332,16 @@ class VaultActivity : FragmentActivity() {
             .setSubtitle("Your cards stay encrypted on this phone")
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+        authenticate(info, cipher)
+    }
+
+    /**
+     * A new prompt every time: all prompts in an activity share one callback slot, filled when a prompt is created.
+     * A kept prompt would report to whichever was created last (e.g. the check before an export) and never unlock.
+     */
+    private fun authenticate(info: BiometricPrompt.PromptInfo, cipher: Cipher) {
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), authCallback)
+            .authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 
     private val authCallback = object : BiometricPrompt.AuthenticationCallback() {
@@ -384,7 +398,7 @@ class VaultActivity : FragmentActivity() {
             .setSubtitle("One more check moves your vault to its new secure key")
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+        authenticate(info, cipher)
     }
 
     private fun finishMoveToV2(cipher: Cipher) {
@@ -402,11 +416,29 @@ class VaultActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Text shared from another app (CRED, SMS, email). Apps like CRED send the gift card message with an image
+     * attached: then the text is used and the image is ignored.
+     * Styled text arrives as a CharSequence, which getStringExtra would drop.
+     */
     private fun sharedTextFrom(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
-        val body = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        return listOf(subject, body).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString().orEmpty()
+        val body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val text = listOf(subject, body).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        if (text == null && sharedImageFrom(intent) == null) {
+            Toast.makeText(this, "Nothing to read here. Share the gift card message or a photo of the card.", Toast.LENGTH_LONG).show()
+        }
+        return text
+    }
+
+    /** The photo in a share, when there's no text. Only read on the phone (ML Kit, offline) and never saved. */
+    private fun sharedImageFrom(intent: Intent?): android.net.Uri? {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return null
+        @Suppress("DEPRECATION")
+        val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        return uri?.takeIf { it.scheme == "content" }
     }
 
     companion object {

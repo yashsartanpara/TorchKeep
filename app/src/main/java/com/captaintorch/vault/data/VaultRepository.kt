@@ -90,7 +90,12 @@ class VaultRepository(context: Context) {
         v.copy(giftCards = if (exists) v.giftCards.map { if (it.id == card.id) card else it } else v.giftCards + card)
     }
 
-    fun addGifts(cards: List<GiftCard>) = update { v -> v.copy(giftCards = v.giftCards + cards) }
+    /** New codes are added; codes already saved only get their missing details filled in (see [GiftMerge]). */
+    fun addGifts(cards: List<GiftCard>): GiftMerge.Result {
+        val r = GiftMerge.merge(_data.value.giftCards, cards)
+        if (r.added + r.updated > 0) update { v -> v.copy(giftCards = GiftMerge.merge(v.giftCards, cards).cards) }
+        return r
+    }
 
     fun deleteGift(id: String) = update { v -> v.copy(giftCards = v.giftCards.filterNot { it.id == id }) }
 
@@ -105,7 +110,11 @@ class VaultRepository(context: Context) {
     /** Re-reads the gift reminder defaults after they change in settings. */
     fun resyncReminders() = Reminders.sync(appContext, _data.value)
 
-    fun plainJsonForBackup(): ByteArray = VaultJson.encodeBackup(_data.value).toByteArray(Charsets.UTF_8)
+    /** Throws when the vault is locked: its cards are out of memory then, and the backup would be empty. */
+    fun plainJsonForBackup(): ByteArray {
+        check(Session.isOpen) { "Vault is locked" }
+        return VaultJson.encodeBackup(_data.value).toByteArray(Charsets.UTF_8)
+    }
 
     /** Irreversible: deletes the encrypted files and the hardware key. */
     fun wipeAll() {

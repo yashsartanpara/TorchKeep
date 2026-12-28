@@ -810,7 +810,6 @@ fun CreditListContent(
                         val dragging = reorder.draggingId == c.id
                         val entering = c.id == newCardId && animatedFor != c.id
                         // A hold then a drag lifts the card; the click is skipped while a card is lifted.
-                        val share = { shareId = c.id }
                         val open = {
                             if (modern) look.dismissSwipeHint()
                             if (tray != null) tray = null
@@ -880,9 +879,9 @@ fun CreditListContent(
                                         tray == null && !options && !searching && newCardId == null,
                                     onHint = look::dismissSwipeHint,
                                     pin = { onTogglePin(c) }, edit = { onEdit(c.id) }, delete = { deleteId = c.id },
-                                    share = { tray = null; share() }, piled = under,
+                                    share = { tray = null; shareId = c.id }, piled = under,
                                 ) {
-                                    if (compact) CompactCardRow(c, open, share) { onTogglePin(c) }
+                                    if (compact) CompactCardRow(c, open) { onTogglePin(c) }
                                     else CardTile(
                                         c, height = tileHeight, stackReveal = spread.coerceIn(0f, 1f), actionsInset = showCardDots() && !under,
                                         modifier = Modifier.savedDestination(entering).pileEdges(pile, itemKey, 24.dp).pressable {
@@ -898,7 +897,7 @@ fun CreditListContent(
                                     if (stack) Spacer(Modifier.height(12.dp))
                                 }
                             }
-                        } else if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onShare = share, onTogglePin = { onTogglePin(c) }) }
+                        } else if (compact) Box(itemMod) { CompactCardRow(c, onClick = open, onTogglePin = { onTogglePin(c) }) }
                         // Stack view: the item reports only the top band as its height and lets the rest of
                         // the card hang below, under the next card. Tapping a band opens that card out.
                         else if (stack) Box(
@@ -920,7 +919,7 @@ fun CreditListContent(
                                 )
                                 if (opened || c.id == lastId) {
                                     dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                    QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
+                                    QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp), onTogglePin = { onTogglePin(c) })
                                 }
                             }
                         }
@@ -933,7 +932,7 @@ fun CreditListContent(
                                     sheen = if (entering) ({ shine.value }) else null,
                                 )
                                 dueLabel(c)?.let { DueTag(it, Modifier.padding(top = 8.dp)) }
-                                QuickCopyRow(c, onShare = share, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
+                                QuickCopyRow(c, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), onTogglePin = { onTogglePin(c) })
                             }
                         }
                     }
@@ -1167,7 +1166,7 @@ internal fun rememberCardPay(card: CreditCard): () -> Unit {
 }
 
 @Composable
-private fun QuickCopyRow(card: CreditCard, onShare: () -> Unit, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
+private fun QuickCopyRow(card: CreditCard, modifier: Modifier = Modifier, onTogglePin: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val exp = card.expiryText
     val pay = rememberCardPay(card)
@@ -1178,13 +1177,6 @@ private fun QuickCopyRow(card: CreditCard, onShare: () -> Unit, modifier: Modifi
         // Pay: copy buttons in a private notification, so the app needn't be reopened per field.
         CopyButton("Pay", icon = Icons.Rounded.ShoppingCartCheckout) {
             pay()
-        }
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(LocalVaultExtras.current.fill)
-                .clickable(onClick = onShare),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Share, "Share card ending ${card.last4}", Modifier.size(18.dp))
         }
         onTogglePin?.let { PinButton(card.pinned, it) }
     }
@@ -1256,7 +1248,7 @@ internal fun <T> Swap(state: T, modifier: Modifier = Modifier, align: Alignment 
 
 /** One-line row for the compact view: mini card swatch, name, masked number, expiry. */
 @Composable
-private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onShare: () -> Unit, onTogglePin: () -> Unit) {
+private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: () -> Unit) {
     Panel(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(start = 12.dp, end = if (isModern) 52.dp else 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1294,7 +1286,7 @@ private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onShare: () ->
                 }
             }
         }
-        if (!isModern) QuickCopyRow(card, onShare = onShare, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
+        if (!isModern) QuickCopyRow(card, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), onTogglePin = onTogglePin)
     }
 }
 
@@ -1521,6 +1513,8 @@ fun CreditEditScreen(
     onBack: () -> Unit,
     onSave: (CreditCard, Boolean) -> Unit,
     onExternalLaunch: () -> Unit = {},
+    /** Read from a photo shared into TorchKeep: fills the new card's form once. */
+    initialScan: com.captaintorch.vault.parse.ScannedCard? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1633,6 +1627,8 @@ fun CreditEditScreen(
         else "$source filled the ${got.joinToString(", ")}. Check it before saving" +
             (if (num != null && cv == null) ", and add the CVV from the back of the card." else ".")
     }
+
+    LaunchedEffect(Unit) { initialScan?.let { fill(it.number, it.expMonth, it.expYear, it.holder, "Shared photo") } }
 
     /** Fills the form from copied text, e.g. number, expiry and CVV on 3 lines. */
     fun pasteFromClipboard() {

@@ -50,7 +50,7 @@ internal fun ExperienceInvite(ready: Boolean, onSwitch: () -> Unit) {
     }
     val skip = { if (skipped) open = false else skipped = true }
     VaultDialog(
-        open && LocalVaultActive.current, skip,
+        open && ready && LocalVaultActive.current, skip,
         if (skipped) "No problem" else "Switch to the new experience?",
         hero = {
             Box(

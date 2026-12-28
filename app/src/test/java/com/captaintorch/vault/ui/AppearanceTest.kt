@@ -110,9 +110,9 @@ class AppearanceTest {
 
     @Test fun everyChoiceSurvivesARestart() {
         val prefs = FakePrefs()
-        Appearance(prefs).apply { pickAccent(AccentChoice.ROSE); pickFont(FontChoice.INTER); pickSize(TextSize.LARGE) }
+        Appearance(prefs).apply { pickAccent(AccentChoice.ROSE); pickFont(FontChoice.RUBIK); pickSize(TextSize.LARGE) }
         val a = Appearance(prefs)
-        assertEquals(listOf(AccentChoice.ROSE, FontChoice.INTER, TextSize.LARGE), listOf(a.accent, a.font, a.size))
+        assertEquals(listOf(AccentChoice.ROSE, FontChoice.RUBIK, TextSize.LARGE), listOf(a.accent, a.font, a.size))
     }
 
     /** WCAG AA (4.5:1) for every text colour on every background it is used on, in all six themes. */

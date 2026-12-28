@@ -15,7 +15,10 @@ import kotlin.coroutines.resumeWithException
  */
 object CardScanner {
 
-    suspend fun scan(context: Context, uri: Uri): ScannedCard {
+    suspend fun scan(context: Context, uri: Uri): ScannedCard = CardTextParser.parse(readLines(context, uri))
+
+    /** Every line of text in the photo, top block first. */
+    suspend fun readLines(context: Context, uri: Uri): List<String> {
         val image = InputImage.fromFilePath(context, uri)
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
@@ -24,7 +27,7 @@ object CardScanner {
                     .addOnSuccessListener { r -> cont.resume(r.textBlocks.flatMap { b -> b.lines.map { it.text } }) }
                     .addOnFailureListener { e -> cont.resumeWithException(e) }
             }
-            return CardTextParser.parse(lines)
+            return lines
         } finally {
             recognizer.close()
         }
