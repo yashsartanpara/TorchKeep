@@ -4,4 +4,8 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+    <!-- TorchKeep 2.0's launch screens, picked in the app (Android 12+): following the phone, or always light or dark -->
+    <style name="Theme.TorchKeep.Splash" />
+    <style name="Theme.TorchKeep.Splash.Light" />
+    <style name="Theme.TorchKeep.Splash.Dark" />
 </resources>

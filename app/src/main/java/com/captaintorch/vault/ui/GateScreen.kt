@@ -50,11 +50,16 @@ sealed interface Gate {
 }
 
 @Composable
-fun GateScreen(gate: Gate, onUnlock: () -> Unit, onEraseVault: () -> Unit) {
+fun GateScreen(gate: Gate, onUnlock: () -> Unit, onEraseVault: () -> Unit, opening: Boolean = false) {
+    if (gate == Gate.Locked && isModern) {
+        LaunchedEffect(Unit) { onUnlock() }
+        GlassLock(opening, onUnlock)
+        return
+    }
     val ctx = LocalContext.current
     ModalBackdrop { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
+            Modifier.fillMaxSize().then(if (isModern) Modifier.aurora() else Modifier).safeDrawingPadding().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -79,7 +84,7 @@ fun GateScreen(gate: Gate, onUnlock: () -> Unit, onEraseVault: () -> Unit) {
                 }
 
                 Gate.NoScreenLock -> {
-                    Icon(Icons.Rounded.Lock, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.secondary)
+                    GateMark(Icons.Rounded.Lock, MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.height(16.dp))
                     Text("Set a screen lock first", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
@@ -96,7 +101,7 @@ fun GateScreen(gate: Gate, onUnlock: () -> Unit, onEraseVault: () -> Unit) {
                 is Gate.Broken -> BrokenContent(gate.reason, onUnlock, onEraseVault)
 
                 Gate.KeyNotReleased -> {
-                    Icon(Icons.Rounded.Lock, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.secondary)
+                    GateMark(Icons.Rounded.Lock, MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.height(16.dp))
                     Text("Unlock your phone with fingerprint or PIN", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
@@ -121,11 +126,17 @@ fun GateScreen(gate: Gate, onUnlock: () -> Unit, onEraseVault: () -> Unit) {
     } }
 }
 
+/** 2.0 keeps the unlit torch on every state of the lock screen; Classic has its icons. */
+@Composable
+private fun GateMark(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
+    if (isModern) Torch(false, Modifier.size(150.dp)) else Icon(icon, null, Modifier.size(64.dp), tint = tint)
+}
+
 @Composable
 private fun BrokenContent(reason: String, onRetry: () -> Unit, onEraseVault: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var eraseText by remember(confirm) { mutableStateOf("") }
-    Icon(Icons.Rounded.GppBad, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.error)
+    GateMark(Icons.Rounded.GppBad, MaterialTheme.colorScheme.error)
     Spacer(Modifier.height(16.dp))
     Text("Vault can't be opened", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(8.dp))

@@ -1,3 +1,6 @@
 <resources>
     <color name="splash_bg">#19191C</color>
+    <color name="splash_glass_bg">#070707</color>
+    <color name="splash_fg">#FAFAFA</color>
+    <color name="notif_timer">#26FFFFFF</color>
 </resources>

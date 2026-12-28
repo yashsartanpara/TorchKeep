@@ -1,4 +1,8 @@
 <resources>
     <color name="ic_bg">#2E4A7A</color>
     <color name="splash_bg">#FFFFFF</color>
+    <!-- TorchKeep 2.0's launch screen -->
+    <color name="splash_glass_bg">#F4F4F4</color>
+    <color name="splash_fg">#101010</color>
+    <color name="notif_timer">#14000000</color>
 </resources>

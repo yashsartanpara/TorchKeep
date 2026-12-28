@@ -20,7 +20,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +46,7 @@ internal fun DebugLogScreen(onBack: () -> Unit, onExternalLaunch: () -> Unit, on
     var confirmClear by remember { mutableStateOf(false) }
     val time = remember { SimpleDateFormat("d MMM, HH:mm:ss", Locale.getDefault()) }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Debug logs") },
@@ -86,7 +85,8 @@ internal fun DebugLogScreen(onBack: () -> Unit, onExternalLaunch: () -> Unit, on
                     TextButton(enabled = any, onClick = {
                         ctx.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("TorchKeep debug log", debugLogReport(ctx, entries)))
-                        if (Build.VERSION.SDK_INT < 33) onToast("Debug log copied")
+                        if (Notices.onScreen) Notices.show(Notice("Debug log copied"))
+                        else if (Build.VERSION.SDK_INT < 33) onToast("Debug log copied")
                     }) { Text("Copy") }
                     TextButton(enabled = any, onClick = { confirmClear = true }) { Text("Clear") }
                 }

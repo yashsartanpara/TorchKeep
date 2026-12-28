@@ -1,5 +1,6 @@
 package com.captaintorch.vault.ui
 
+import com.captaintorch.vault.data.CreditCard
 import com.captaintorch.vault.security.AutoLock
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,6 +119,14 @@ object Fmt {
         else -> n.chunked(4).joinToString(" ")
     }
 
+    fun cardDetails(card: CreditCard, includeCvv: Boolean = false): String = listOfNotNull(
+        "Card name: ${card.title}",
+        "Card number: ${cardNumber(card.number)}",
+        card.expiryText?.let { "Expiry: $it" },
+        card.cvv.takeIf { includeCvv && it.isNotBlank() }?.let { "CVV: $it" },
+        card.holder.takeIf { it.isNotBlank() }?.let { "Cardholder: $it" },
+    ).joinToString("\n")
+
     fun maskedNumber(n: String): String = "•••• " + n.takeLast(4)
 }
 
@@ -133,7 +143,8 @@ object SecureClipboard {
     private val handler = Handler(Looper.getMainLooper())
     private var warnedKeyboard = false
 
-    fun copy(context: Context, text: String, what: String) {
+    /** [quiet]: the caller shows its own, longer message. */
+    fun copy(context: Context, text: String, what: String, quiet: Boolean = false) {
         val app = context.applicationContext
         val cm = app.getSystemService(ClipboardManager::class.java)
         val clip = ClipData.newPlainText(LABEL, text)
@@ -145,7 +156,13 @@ object SecureClipboard {
         val keeper = if (warnedKeyboard) null else PrivacyCheck.historyKeyboard(app)
         if (keeper != null) {
             warnedKeyboard = true
-            Toast.makeText(app, "$what copied. $keeper keeps copies in its clipboard: delete it there after you paste.", Toast.LENGTH_LONG).show()
+            if (Notices.onScreen) {
+                if (!quiet) Notices.show(Notice("$what copied"))
+                Notices.show(Notice("$keeper may keep what you copy", "After you paste, delete it from your keyboard's clipboard.",
+                    icon = Icons.Rounded.Keyboard, mustSee = true))
+            } else Toast.makeText(app, "$what copied. $keeper keeps copies in its clipboard: delete it there after you paste.", Toast.LENGTH_LONG).show()
+        } else if (!quiet && Notices.onScreen) {
+            Notices.show(Notice("$what copied"))
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             // Android 13+ shows its own "Copied" chip; older versions need a toast
             Toast.makeText(app, "$what copied · clipboard clears in 45s", Toast.LENGTH_SHORT).show()
@@ -255,6 +272,11 @@ fun ExpiryPickerField(
         }
     }
     if (open) {
+        if (isModern) {
+            // Same blurred page behind it as every other 2.0 dialog
+            val modal = LocalModalState.current
+            androidx.compose.runtime.DisposableEffect(Unit) { modal.count++; onDispose { modal.count-- } }
+        }
         val state = rememberDatePickerState(
             initialSelectedDateMillis = (value ?: LocalDate.now().plusYears(1)).toUtcMillis(),
         )

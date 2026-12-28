@@ -14,6 +14,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +39,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -73,13 +80,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -93,6 +104,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
@@ -146,7 +158,7 @@ fun BrandTile(brand: String, size: Dp = 40.dp, dim: Boolean = false) {
 }
 
 @Composable
-private fun StatusText(card: GiftCard, onHero: Boolean = false) {
+internal fun StatusText(card: GiftCard, onHero: Boolean = false, ink: Color? = null) {
     val today = LocalDate.now()
     val (text, color) = when (card.status(today)) {
         GiftStatus.USED -> "Used" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -159,7 +171,7 @@ private fun StatusText(card: GiftCard, onHero: Boolean = false) {
     }
     val x = LocalVaultExtras.current
     val shade = if (!onHero) color else if (card.status(today) == GiftStatus.EXPIRING) x.heroWarn else x.heroText.copy(alpha = 0.8f)
-    Text(text, color = shade, style = MaterialTheme.typography.labelMedium)
+    Text(text, color = ink ?: shade, style = MaterialTheme.typography.labelMedium)
 }
 
 /** "₹3,800 of ₹5,000" once part of the card is spent; just the value otherwise. */
@@ -212,6 +224,7 @@ fun GiftListContent(
     pad: PaddingValues,
     onAdd: () -> Unit,
     onOpen: (String) -> Unit,
+    onEdit: (String) -> Unit,
     onTogglePin: (GiftCard) -> Unit = {},
     onPay: () -> Unit = {},
     onUpdate: (List<GiftCard>) -> Unit = {},
@@ -224,13 +237,27 @@ fun GiftListContent(
     val ctx = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(GiftFilter.ACTIVE) }
-    var sort by remember { mutableStateOf(GiftUi.sort(ctx)) }
+    val look = LocalAppearance.current
+    var sort by remember(look.modern) { mutableStateOf(if (look.modern) look.glassGiftSort else GiftUi.sort(ctx)) }
     var sortMenu by remember { mutableStateOf(false) }
-    var compact by remember { mutableStateOf(GiftUi.compact(ctx)) }
+    val modern = look.modern
+    var classicCompact by remember(modern) { mutableStateOf(GiftUi.compact(ctx)) }
+    val compact = if (modern) look.glassGiftView == CardView.COMPACT else classicCompact
+    val stacked = modern && look.glassGiftView == CardView.STACK
+    var expanded by remember { mutableStateOf<String?>(null) }
+    var tray by remember { mutableStateOf<OpenTray?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<GiftCard?>(null) }
     var collapsed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
     var showReminders by remember { mutableStateOf(false) }
+    if (isModern && cards.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(pad)) { EmptyWallet(true, onAdd) { showReminders = true } }
+        GiftRemindersDialog(showReminders, { showReminders = false }, onRemindersChanged, onExternalLaunch)
+        return
+    }
     LaunchedEffect(active) { if (!active) selected = emptySet() }
     LaunchedEffect(cards) { selected = selected.filter { id -> cards.any { it.id == id } }.toSet() }
     BackHandler(enabled = active && selected.isNotEmpty()) { selected = emptySet() }
@@ -275,6 +302,7 @@ fun GiftListContent(
     val brandNames = if (sort == GiftSort.BRAND) groups.map { it.first }.filter { it != PINNED && it.isNotEmpty() } else emptyList()
 
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val entrance = rememberListEntrance(start = active)
     val entranceOrder = groups.flatMap { it.second }.withIndex().associate { (i, c) -> c.id to i + 1 }
     val selecting = selected.isNotEmpty()
@@ -288,11 +316,26 @@ fun GiftListContent(
 
     // Redeem: Code / PIN (and Next card) buttons in a private notification, like Pay for credit cards
     var redeemQueue by remember { mutableStateOf(listOf<GiftCard>()) }
+    var askRedeem by remember { mutableStateOf(false) }
     fun startRedeem(list: List<GiftCard>) {
         if (list.isEmpty()) return
         // The first code goes on the clipboard at once: it's the first box of every redeem page
-        SecureClipboard.copy(ctx, list.first().cardNumber, "Code")
-        onToast(
+        SecureClipboard.copy(ctx, list.first().cardNumber, "Code", quiet = true)
+        if (modern) {
+            val on = RedeemSession.start(ctx, list, codeCopied = true)
+            val pin = list.first().pin.isNotEmpty()
+            Notices.show(Notice(
+                if (list.size == 1) "Code copied" else "First code copied",
+                when {
+                    !on -> "Turn on notifications to copy the ${if (list.size > 1) "rest" else "PIN"} without coming back."
+                    list.size == 2 -> "The next card is in your notifications."
+                    list.size > 2 -> "The other ${list.size - 1} are in your notifications."
+                    pin -> "The PIN is in your notifications."
+                    else -> "It's also in your notifications."
+                }.takeIf { on || pin || list.size > 1 },
+                art = giftArt(list.first()), action = if (on) null else "Turn on",
+            ) { openNotificationSettings(ctx) })
+        } else onToast(
             when {
                 !RedeemSession.start(ctx, list) -> "Code copied. Turn on TorchKeep notifications in Android settings to get the PIN there too."
                 list.size == 1 -> "Code copied. Pull down the notification shade for the PIN."
@@ -301,85 +344,199 @@ fun GiftListContent(
         )
     }
     val redeemPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startRedeem(redeemQueue) }
+    if (modern) NotificationAsk(
+        askRedeem && active, gift = true, art = redeemQueue.firstOrNull()?.let(::giftArt) ?: androidx.compose.ui.graphics.SolidColor(Color.Gray),
+        fields = listOfNotNull("Code", "PIN".takeIf { redeemQueue.any { it.pin.isNotEmpty() } }, "Next card".takeIf { redeemQueue.size > 1 }),
+        onAllow = { askRedeem = false; redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+        onCopyOnly = { askRedeem = false; startRedeem(redeemQueue) }, onDismiss = { askRedeem = false },
+    )
     fun redeem(list: List<GiftCard>) {
         redeemQueue = list
-        if (RedeemSession.hasPermission(ctx)) startRedeem(list) else redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (RedeemSession.hasPermission(ctx)) startRedeem(list)
+        else if (modern) { if (notifyAsked(ctx)) startRedeem(list) else askRedeem = true }
+        else redeemPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    Box(Modifier.fillMaxSize().padding(pad)) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)) {
+    val focus = LocalFocusManager.current
+    val density = LocalDensity.current
+    val scrolling by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(scrolling, active, selecting, filter, query, sort, collapsed) { tray = null }
+    BackHandler(active && modern && !selecting && (tray != null || searching)) {
+        if (tray != null) tray = null else { searching = false; query = "" }
+    }
+    LaunchedEffect(tray, pad.calculateBottomPadding()) {
+        val id = tray?.id ?: return@LaunchedEffect
+        focus.clearFocus()
+        // Track the actual row as the stack or compact action tray expands.
+        repeat(30) {
+            withFrameNanos { }
+            val viewport = listState.layoutInfo
+            val item = viewport.visibleItemsInfo.firstOrNull { it.key == id } ?: return@LaunchedEffect
+            val bottom = viewport.viewportEndOffset - with(density) { pad.calculateBottomPadding().toPx() }
+            val delta = trayScroll(item.offset.toFloat(), item.size.toFloat(), bottom)
+            if (delta != 0f) listState.animateScrollBy(delta, Motion.std(180))
+        }
+    }
+    if (options) GiftOptions(look.glassGiftView, sort, { options = false }) { layout, order ->
+        look.pickGlassGiftView(layout)
+        look.pickGlassGiftSort(order)
+        sort = order
+        expanded = null
+        options = false
+    }
+    deleting?.let { card ->
+        VaultDialog(true, { deleting = null }, "Delete gift card?", buttons = {
+            TextButton({ deleting = null }) { Text("Cancel") }
+            PrimaryButton({ deleting = null; onDelete(setOf(card.id)) }, danger = true) { Text("Delete") }
+        }) { Text("${card.brand} ${Fmt.maskedNumber(card.cardNumber)} will be removed from this phone.") }
+    }
+
+    var count by remember { mutableIntStateOf(0) }
+    if (selecting) count = selected.size // keeps its last value while the bar slides away
+    val selectionBar: @Composable () -> Unit = {
+        val chosen = cards.filter { it.id in selected }
+        Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, "Cancel selection") }
+            Text("$count selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = {
+                SecureClipboard.copy(ctx, chosen.joinToString("\n") { it.cardPinLine() }, "${chosen.size} gift card${if (chosen.size == 1) "" else "s"}")
+                selected = emptySet()
+            }) { Icon(Icons.Rounded.ContentCopy, "Copy codes and PINs") }
+            IconButton(onClick = {
+                // In the order they're shown, so "Next card" walks down the list
+                val order = groups.flatMap { it.second }.map { it.id }.distinct()
+                redeem(chosen.sortedBy { order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } })
+                selected = emptySet()
+            }) { Icon(Icons.Rounded.Redeem, "Redeem in a notification") }
+            IconButton(onClick = {
+                onUpdate(chosen.map { it.copy(used = true) })
+                onToast("Marked ${chosen.size} as used")
+                selected = emptySet()
+            }) { Icon(Icons.Rounded.DoneAll, "Mark as used") }
+            IconButton(onClick = { confirmBulkDelete = true }) { Icon(Icons.Rounded.Delete, "Delete") }
+        }
+    }
+    val dock = LocalDockSlot.current
+    val latestBar by rememberUpdatedState(selectionBar)
+    val inDock = modern && selecting && active
+    DisposableEffect(inDock) {
+        if (inDock) dock.value = { latestBar() }
+        onDispose { if (inDock) dock.value = null }
+    }
+
+    val underDock = modern
+    Box(Modifier.fillMaxSize().padding(if (underDock) pad.withoutBottom() else pad)) {
+        val pile = remember(listState) { CardPile(listState) }
+        // The list's keys in order; the cards among them can pile up.
+        val listKeys = remember(groups, collapsed, sort) {
+            listOf("hero") + groups.flatMap { (title, list) ->
+                val titled = title.isNotEmpty() && list.size > 1
+                (if (titled) listOf("h-$title") else emptyList()) +
+                    if (titled && sort == GiftSort.BRAND && title != PINNED && title in collapsed) emptyList() else list.map { it.id }
+            }
+        }
+        val pileCards = remember(groups, listKeys) { groups.flatMap { it.second }.filter { it.id in listKeys } }
+        val pileKeys = remember(pileCards) { pileCards.map { it.id } }
+        pile.Refresh(pileKeys, modern && !compact && !stacked, 50.dp, 166.dp, 0.dp)
+        val keysNow by rememberUpdatedState(listKeys)
+        fun bringOut(id: String) {
+            val index = keysNow.indexOf(id)
+            if (index >= 0) scope.launch { listState.animateScrollToItem(index, pile.restOffset(id)) }
+        }
+        PileBehind(pile, pileKeys, top = 8.dp) { i ->
+            Box(Modifier.padding(vertical = 6.dp)) { GiftFace(pileCards[i], Modifier.pileEdges(pile, pileKeys[i], 23.dp), piled = true, selected = pileCards[i].id in selected) }
+        }
+        LazyColumn(state = listState, modifier = if (!modern) Modifier else Modifier.pointerInput(Unit) {
+            // Cards deep in the pile are no longer in the list, so their bands are tapped here.
+            detectTapGestures { at -> pile.bandAt(at.y - 8.dp.toPx())?.let(::bringOut) }
+        }, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (underDock) pad.calculateBottomPadding() + 24.dp else 96.dp)) {
             item(key = "hero") {
-                val x = LocalVaultExtras.current
-                Surface(
-                    color = x.heroBg, contentColor = x.heroText,
-                    shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().enterIn(entrance, 0),
-                ) {
-                    Column(Modifier.padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 8.dp)) {
-                        Text("Active balance", style = MaterialTheme.typography.labelLarge, color = x.heroText.copy(alpha = 0.8f))
-                        Text(Fmt.money(total), style = MaterialTheme.typography.headlineMedium)
-                        Text(style = MaterialTheme.typography.bodyMedium, text = "${live.size} active card${if (live.size == 1) "" else "s"}", color = x.heroText.copy(alpha = 0.8f))
-                        if (expiring > 0) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = x.heroWarn)
-                                Spacer(Modifier.width(6.dp))
-                                Text("$expiring expire${if (expiring == 1) "s" else ""} within 30 days", color = x.heroWarn, style = MaterialTheme.typography.labelLarge)
+                if (modern) {
+                    WalletHeader("Gift cards", "Brand, code or note", visible.size, query, { query = it }, searching,
+                        { searching = it; if (!it) query = ""; tray = null }, sort != GiftSort.BRAND,
+                        { focus.clearFocus(); tray = null; options = true }) {
+                        GiftFilter.entries.forEach { ChoicePill(filter == it, it.label) { filter = it } }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (!searching) {
+                        GiftSummary(total, live.size, expiring, savedThisYear, year, onPay) { showReminders = true }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                } else {
+                    val x = LocalVaultExtras.current
+                    Surface(
+                        color = x.heroBg, contentColor = x.heroText,
+                        shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().enterIn(entrance, 0),
+                    ) {
+                        Column(Modifier.giftFoil().padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 8.dp)) {
+                            Text("Active balance", style = MaterialTheme.typography.labelLarge, color = x.heroText.copy(alpha = 0.8f))
+                            Text(Fmt.money(total), style = MaterialTheme.typography.headlineMedium)
+                            Text(style = MaterialTheme.typography.bodyMedium, text = "${live.size} active card${if (live.size == 1) "" else "s"}", color = x.heroText.copy(alpha = 0.8f))
+                            if (expiring > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = x.heroWarn)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("$expiring expire${if (expiring == 1) "s" else ""} within 30 days", color = x.heroWarn, style = MaterialTheme.typography.labelLarge)
+                                }
                             }
-                        }
-                        if (savedThisYear > 0) {
-                            Spacer(Modifier.height(4.dp))
-                            Text("Saved ${Fmt.money(savedThisYear)} buying gift cards in $year", style = MaterialTheme.typography.labelLarge, color = x.heroText.copy(alpha = 0.9f))
-                        }
-                        Row(Modifier.padding(top = 4.dp)) {
-                            TextButton(onClick = onPay, enabled = live.isNotEmpty()) {
-                                Icon(Icons.Rounded.Payments, null, Modifier.size(18.dp), tint = x.heroText)
-                                Text("  Pay an amount", color = x.heroText)
+                            if (savedThisYear > 0) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Saved ${Fmt.money(savedThisYear)} buying gift cards in $year", style = MaterialTheme.typography.labelLarge, color = x.heroText.copy(alpha = 0.9f))
                             }
-                            TextButton(onClick = { showReminders = true }) {
-                                Icon(Icons.Rounded.Notifications, null, Modifier.size(18.dp), tint = x.heroText)
-                                Text("  Reminders", color = x.heroText)
+                            Row(Modifier.padding(top = 4.dp)) {
+                                TextButton(onClick = onPay, enabled = live.isNotEmpty()) {
+                                    Icon(Icons.Rounded.Payments, null, Modifier.size(18.dp), tint = x.heroText)
+                                    Text("  Pay an amount", color = x.heroText)
+                                }
+                                TextButton(onClick = { showReminders = true }) {
+                                    Icon(Icons.Rounded.Notifications, null, Modifier.size(18.dp), tint = x.heroText)
+                                    Text("  Reminders", color = x.heroText)
+                                }
                             }
                         }
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                VaultField(
-                    query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("Search brand, code or note", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
-                    shape = RoundedCornerShape(14.dp),
-                )
-                Segmented(GiftFilter.entries.map { Segment(it, it.label) }, filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 10.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Box {
-                        ToolbarIconButton(Icons.AutoMirrored.Rounded.Sort, "Sort: ${sort.label}") { sortMenu = true }
-                        VaultMenu(sortMenu, { sortMenu = false }) {
-                            MenuHeader("Sort by")
-                            GiftSort.entries.forEach { o ->
-                                DropdownMenuItem(
-                                    text = { Text(o.label, fontWeight = if (o == sort) FontWeight.SemiBold else null) },
-                                    onClick = { sort = o; GiftUi.setSort(ctx, o); sortMenu = false },
-                                )
+                    Spacer(Modifier.height(12.dp))
+                    VaultField(
+                        query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text("Search brand, code or note", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Segmented(GiftFilter.entries.map { Segment(it, it.label) }, filter, { filter = it }, Modifier.fillMaxWidth().padding(top = 10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box {
+                            ToolbarIconButton(Icons.AutoMirrored.Rounded.Sort, "Sort: ${sort.label}") { sortMenu = true }
+                            VaultMenu(sortMenu, { sortMenu = false }) {
+                                MenuHeader("Sort by")
+                                GiftSort.entries.forEach { o ->
+                                    DropdownMenuItem(
+                                        text = { Text(o.label, fontWeight = if (o == sort) FontWeight.SemiBold else null) },
+                                        onClick = { sort = o; GiftUi.setSort(ctx, o); sortMenu = false },
+                                    )
+                                }
                             }
                         }
+                        if (brandNames.size >= 2) CollapseAllButton(
+                            allCollapsed = brandNames.all { it in collapsed },
+                            onCollapseAll = { collapsed = brandNames },
+                            onExpandAll = { collapsed = emptyList() },
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Segmented(
+                            listOf(Segment(false, "Card view", Icons.Rounded.ViewAgenda), Segment(true, "Compact view", Icons.Rounded.ViewHeadline)),
+                            compact, { classicCompact = it; GiftUi.setCompact(ctx, it) }, Modifier.width(96.dp), height = TOOLBAR_H,
+                        )
                     }
-                    if (brandNames.size >= 2) CollapseAllButton(
-                        allCollapsed = brandNames.all { it in collapsed },
-                        onCollapseAll = { collapsed = brandNames },
-                        onExpandAll = { collapsed = emptyList() },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Segmented(
-                        listOf(Segment(false, "Card view", Icons.Rounded.ViewAgenda), Segment(true, "Compact view", Icons.Rounded.ViewHeadline)),
-                        compact, { compact = it; GiftUi.setCompact(ctx, it) }, Modifier.width(96.dp), height = TOOLBAR_H,
-                    )
                 }
             }
-            if (visible.isEmpty()) {
+            if (visible.isEmpty() && modern) item(key = "empty") {
+                NoMatch(if (q.isNotEmpty()) "No match for \"$q\"" else "No ${filter.label.lowercase()} gift cards") { query = ""; filter = GiftFilter.ALL }
+            } else if (visible.isEmpty()) {
                 item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.CardGiftcard, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -401,10 +558,11 @@ fun GiftListContent(
             }
             groups.forEach { (title, list) ->
                 val isBrand = sort == GiftSort.BRAND && title != PINNED
-                val isCollapsed = isBrand && title in collapsed
-                if (title.isNotEmpty()) item(key = "h-$title") {
+                val showHeader = title.isNotEmpty() && (!modern || list.size > 1)
+                val isCollapsed = showHeader && isBrand && title in collapsed
+                if (showHeader) item(key = "h-$title") {
                     val sum = list.filter { it in live }.sumOf { it.balance ?: 0.0 }
-                    Row(Modifier.animateItem().fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.pileTitle(pile, "h-$title").animateItem().fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (title == PINNED) Icon(Icons.Rounded.PushPin, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (isBrand) Box(Modifier.padding(start = 4.dp)) { BrandTile(title, 22.dp) }
                         Box(Modifier.weight(1f)) {
@@ -420,10 +578,45 @@ fun GiftListContent(
                         }
                     }
                 }
-                if (!isCollapsed) items(list, key = { "$title/${it.id}" }) { c ->
+                if (!isCollapsed) items(list, key = { if (modern) it.id else "$title/${it.id}" }) { c ->
                     val isSel = c.id in selected
                     val cs = MaterialTheme.colorScheme
-                    Panel(
+                    if (modern) {
+                        val covered = stacked && expanded != c.id && c != groups.last().second.last() && !selecting
+                        val under = pile.isUnder(c.id)
+                        Column(Modifier.piled(pile, c.id).animateItem().enterIn(entrance, entranceOrder[c.id] ?: 0)
+                            .padding(vertical = if (covered || compact) 3.dp else 6.dp)) {
+                            SwipeFrame(c.id, c.cardNumber.takeLast(4), compact, covered, selecting,
+                                active && !look.swipeHintSeen && entranceOrder[c.id] == 1 && !covered && !searching && !options,
+                                tray?.takeIf { it.id == c.id }?.tray,
+                                onTray = { side ->
+                                    if (side != null && stacked) expanded = c.id
+                                    if (side != null && under) bringOut(c.id)
+                                    tray = side?.let { OpenTray(c.id, it) }
+                                }, onHint = look::dismissSwipeHint,
+                                actions = { modifier, progress, allow, manage ->
+                                    GiftActions(modifier, c, progress, allow, manage,
+                                        redeem = { tray = null; redeem(listOf(c)) },
+                                        pin = { tray = null; onTogglePin(c) },
+                                        used = { tray = null; toggleUsed(c) },
+                                        edit = { tray = null; onEdit(c.id) },
+                                        delete = { tray = null; deleting = c })
+                                }, piled = under) {
+                                GiftFace(c, Modifier.pileEdges(pile, c.id, 23.dp).clip(RoundedCornerShape(22.dp)).combinedClickable(
+                                    onLongClickLabel = "Select", onLongClick = { tray = null; toggle(c.id) },
+                                    onClickLabel = when { selecting -> "Select"; covered || under -> "Expand"; else -> "Open" },
+                                    onClick = {
+                                        when {
+                                            selecting -> toggle(c.id)
+                                            tray != null -> tray = null
+                                            covered -> expanded = c.id
+                                            under -> bringOut(c.id)
+                                            else -> onOpen(c.id)
+                                        }
+                                    }), compact, covered, piled = under, selected = isSel)
+                            }
+                        }
+                    } else Panel(
                         Modifier.animateItem().enterIn(entrance, entranceOrder[c.id] ?: 0).fillMaxWidth().padding(vertical = if (compact) 3.dp else 4.dp)
                             .clip(MaterialTheme.shapes.medium)
                             .combinedClickable(
@@ -473,34 +666,12 @@ fun GiftListContent(
             }
         }
 
-        if (selecting) {
-            val chosen = cards.filter { it.id in selected }
+        if (selecting && !modern) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(18.dp), shadowElevation = 6.dp,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
-            ) {
-                Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, "Cancel selection") }
-                    Text("${selected.size} selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        SecureClipboard.copy(ctx, chosen.joinToString("\n") { it.cardPinLine() }, "${chosen.size} gift card${if (chosen.size == 1) "" else "s"}")
-                        selected = emptySet()
-                    }) { Icon(Icons.Rounded.ContentCopy, "Copy codes and PINs") }
-                    IconButton(onClick = {
-                        // In the order they're shown, so "Next card" walks down the list
-                        val order = groups.flatMap { it.second }.map { it.id }.distinct()
-                        redeem(chosen.sortedBy { order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } })
-                        selected = emptySet()
-                    }) { Icon(Icons.Rounded.Redeem, "Redeem in a notification") }
-                    IconButton(onClick = {
-                        onUpdate(chosen.map { it.copy(used = true) })
-                        onToast("Marked ${chosen.size} as used")
-                        selected = emptySet()
-                    }) { Icon(Icons.Rounded.DoneAll, "Mark as used") }
-                    IconButton(onClick = { confirmBulkDelete = true }) { Icon(Icons.Rounded.Delete, "Delete") }
-                }
-            }
-        } else {
+            ) { selectionBar() }
+        } else if (!modern) {
             ExtendedFloatingActionButton(
                 containerColor = MaterialTheme.colorScheme.secondary,
                 contentColor = MaterialTheme.colorScheme.onSecondary,
@@ -523,7 +694,7 @@ fun GiftListContent(
                 confirmBulkDelete = false
                 val n = selected.size
                 onDelete(selected); selected = emptySet()
-                onToast("Deleted $n gift card${if (n == 1) "" else "s"}")
+                if (!modern) onToast("Deleted $n gift card${if (n == 1) "" else "s"}")
             }, danger = true) { Text("Delete") }
         },
     ) { Text("They will be removed from this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -635,6 +806,8 @@ fun GiftPasteScreen(
     ownBrands: List<String> = emptyList(),
     creditTitles: List<String> = emptyList(),
     onExternalLaunch: () -> Unit = {},
+    /** Way of adding picked before this page opened: it starts by itself, once. */
+    method: GiftInput? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -700,13 +873,35 @@ fun GiftPasteScreen(
             .onSuccess { onExternalLaunch() }
             .onFailure { cameraFile = null; scanMsg = "No camera app found." }
     }
+    fun launchGallery() {
+        onExternalLaunch()
+        pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    fun pasteClip() {
+        val cm = ctx.getSystemService(ClipboardManager::class.java)
+        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
+        if (clip.isNullOrBlank()) scanMsg = "Clipboard is empty" else { text = clip; scanMsg = null }
+    }
+    var showText by remember { mutableStateOf(false) }
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    LaunchedEffect(Unit) {
+        if (method == null) return@LaunchedEffect
+        // Android only lets the focused window read the clipboard, and the sheet has just closed.
+        snapshotFlow { window.isWindowFocused }.first { it }
+        when (method) {
+            GiftInput.PASTE -> pasteClip()
+            GiftInput.CAMERA -> launchCamera()
+            GiftInput.GALLERY -> launchGallery()
+            GiftInput.MANUAL -> Unit
+        }
+    }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Add gift cards") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                actions = { TextButton(onClick = onManual) { Text("Add manually") } },
+                actions = { if (!isModern || text.isNotBlank()) TextButton(onClick = onManual) { Text("Add manually") } },
             )
         },
         bottomBar = {
@@ -775,12 +970,31 @@ fun GiftPasteScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
+                if (isModern) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val found = result.cards.singleOrNull()
+                    if (found != null || text.isBlank() || scanning) {
+                        val d = found?.let(::draftOf)
+                        GiftFace(GiftCard(brand = if (found == null) "" else brand, cardNumber = found?.cardNumber.orEmpty(),
+                            amount = d?.let { Fmt.parseAmount(it.amount) }, expiry = d?.expiry),
+                            if (scanning) Modifier.breathe() else Modifier, detail = true, forming = true)
+                    }
+                    if (text.isBlank() && !scanning) {
+                        GiftMethods(::pasteClip, ::launchCamera, ::launchGallery, onManual)
+                        TextButton({ showText = !showText }, Modifier.align(Alignment.CenterHorizontally)) {
+                            Text(if (showText) "Hide text box" else "Type it instead")
+                        }
+                    } else if (text.isNotBlank()) Panel(Modifier.fillMaxWidth()) {
+                        EntryOption("Message", if (showText) "Hide" else "View or edit", Icons.Rounded.ContentPaste, showText) { showText = !showText }
+                    }
+                }
+                // Always in view when nothing was found in it, so it can be corrected.
+                if (!isModern || showText || (text.isNotBlank() && result.cards.isEmpty() && !scanning)) {
                 VaultField(
-                    text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 5, maxLines = 10,
+                    text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = if (isModern) 2 else 5, maxLines = 10,
                     label = { Text("Paste email, SMS or order page") },
                     placeholder = { Text("Card Number: 5010100012345678  PIN: 123456\nValid till 31 Dec 2027") },
                 )
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                if (!isModern || text.isNotBlank()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
                         val cm = ctx.getSystemService(ClipboardManager::class.java)
                         cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { text = it }
@@ -792,9 +1006,10 @@ fun GiftPasteScreen(
                     }, enabled = !scanning) { Icon(Icons.Rounded.Photo, null); Text("  Screenshot") }
                     if (text.isNotEmpty()) TextButton(onClick = { text = ""; drafts.clear() }) { Text("Clear") }
                 }
+                }
                 if (scanning) Text("Reading the photo…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                Text(
+                if (!isModern || text.isBlank()) Text(
                     "Card numbers, PINs, amounts and expiry are picked up automatically, also from a photo, screenshot or QR code. Nothing leaves your phone.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -815,7 +1030,9 @@ fun GiftPasteScreen(
                     val d = draftOf(p)
                     Panel(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isModern) {
+                                if (singleDup) Text("Already in your vault", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                            } else Row(verticalAlignment = Alignment.CenterVertically) {
                                 BrandTile(brand.ifBlank { "Gift card" }, 36.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
@@ -882,7 +1099,7 @@ fun GiftPasteScreen(
                     Panel(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(d.selected, { drafts[p.cardNumber] = d.copy(selected = it) })
+                                VaultCheckbox(d.selected, { drafts[p.cardNumber] = d.copy(selected = it) })
                                 if (mixed) { BrandTile(cardBrand(p).ifBlank { brand }, 32.dp); Spacer(Modifier.width(10.dp)) }
                                 Column(Modifier.weight(1f)) {
                                     Text(Fmt.cardNumber(p.cardNumber), style = MaterialTheme.typography.titleMedium)
@@ -945,7 +1162,7 @@ fun GiftDetailScreen(
     val status = card.status()
     val canSpend = status == GiftStatus.ACTIVE || status == GiftStatus.EXPIRING
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text(card.brand, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -959,8 +1176,8 @@ fun GiftDetailScreen(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             val x = LocalVaultExtras.current
-            Surface(color = x.heroBg, contentColor = x.heroText, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp)) {
+            if (isModern) GiftFace(card, Modifier.flightTarget(card.id), detail = true) else Surface(color = x.heroBg, contentColor = x.heroText, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.giftFoil().padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -985,6 +1202,7 @@ fun GiftDetailScreen(
                     StatusText(card, onHero = true)
                 }
             }
+            Column(Modifier.pageReveal()) {
             Spacer(Modifier.height(12.dp))
             Panel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(vertical = 4.dp)) {
@@ -1083,6 +1301,7 @@ fun GiftDetailScreen(
             }
             Spacer(Modifier.height(12.dp))
             NotesSection(card.notes, onSaveNotes)
+            }
         }
     }
 
@@ -1156,7 +1375,7 @@ private fun CardRemindersDialog(open: Boolean, current: List<Int>?, onDismiss: (
         }
         val mine = own
         Text(
-            if (mine == null) "Uses the default for all gift cards: ${daysText(defaults)}. Change the default from Reminders on the gift card list."
+            if (mine == null) "Uses the default for all gift cards: ${daysText(defaults)}. Change the default from ${if (isModern) "the bell on the Gift cards screen" else "Reminders on the gift card list"}."
             else "Only this card: ${daysText(mine.toList())}.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1186,7 +1405,7 @@ fun GiftEditScreen(
     var paid by remember { mutableStateOf(existing?.paid?.let(Fmt::amountPlain).orEmpty()) }
     var paidWith by remember { mutableStateOf(existing?.paidWith.orEmpty()) }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text(if (existing == null) "Add gift card" else "Edit gift card") },
@@ -1213,6 +1432,10 @@ fun GiftEditScreen(
             Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (isModern) {
+                val preview = remember(existing) { existing ?: GiftCard(brand = "", cardNumber = "") }
+                GiftFace(preview.copy(brand = brand, cardNumber = number, amount = Fmt.parseAmount(amount), expiry = expiry), detail = true, forming = true)
+            }
             SuggestField(
                 brand, { brand = it }, "Brand", GiftBrands.suggestions(brand, ownBrands).map { Suggestion(it) },
                 { brand = it.label }, Modifier.fillMaxWidth(),
@@ -1290,7 +1513,7 @@ fun GiftPayScreen(
     val spendNow = if (amount == null) 0.0 else minOf(amount, pickedSum)
     val after = GiftPicker.spendAcross(picked, spendNow)
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Pay with gift cards") },
@@ -1298,6 +1521,13 @@ fun GiftPayScreen(
             )
         },
     ) { pad ->
+        if (isModern) {
+            GiftPayContent(pad, brands, brand, { brand = it }, amountText, { amountText = it }, available, amount, picked, after,
+                copy = { SecureClipboard.copy(ctx, picked.joinToString("\n") { it.cardPinLine() }, "${picked.size} code${if (picked.size == 1) "" else "s"}") },
+                record = { onSave(after, "Spent ${Fmt.money(spendNow)} across ${picked.size} card${if (picked.size == 1) "" else "s"}") },
+                used = { onSave(picked.map { it.copy(used = true) }, "Marked ${picked.size} as used") })
+            return@VaultScaffold
+        }
         LazyColumn(
             Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -1376,3 +1606,6 @@ fun GiftPayScreen(
         }
     }
 }
+
+/** The brand's colours, for the tiny card beside a message. */
+private fun giftArt(c: GiftCard): Brush = Color(GiftBrands.color(c.brand)).let { Brush.linearGradient(listOf(it, androidx.compose.ui.graphics.lerp(it, Color.Black, .3f))) }

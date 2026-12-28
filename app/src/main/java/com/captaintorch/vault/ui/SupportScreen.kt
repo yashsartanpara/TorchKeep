@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,7 +54,7 @@ fun SupportScreen(onBack: () -> Unit, onExternalLaunch: () -> Unit, onToast: (St
         if (runCatching { ctx.startActivity(intent) }.isSuccess) onExternalLaunch() else onToast(fail)
     }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Support TorchKeep") },

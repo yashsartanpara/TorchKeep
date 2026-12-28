@@ -48,8 +48,9 @@ android {
 }
 
 dependencies {
-    val bom = platform("androidx.compose:compose-bom:2024.12.01")
+    val bom = platform("androidx.compose:compose-bom:2026.02.00")
     implementation(bom)
+    implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

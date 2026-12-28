@@ -17,7 +17,7 @@ import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.captaintorch.vault.MainActivity
+import com.captaintorch.vault.VaultActivity
 import com.captaintorch.vault.R
 import com.captaintorch.vault.data.CreditCard
 import com.captaintorch.vault.data.VaultData
@@ -223,7 +223,7 @@ object Reminders {
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         ensureChannel(c)
         val open = PendingIntent.getActivity(
-            c, id, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            c, id, Intent(c, VaultActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val public = NotificationCompat.Builder(c, channel)
@@ -233,7 +233,7 @@ object Reminders {
             .build()
         val n = NotificationCompat.Builder(c, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFEA580C.toInt())
+            .setColor(com.captaintorch.vault.ui.notificationTint(com.captaintorch.vault.ui.modernLook(c)))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

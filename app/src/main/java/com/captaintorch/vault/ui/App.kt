@@ -8,6 +8,22 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Favorite
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -56,6 +72,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
@@ -78,7 +95,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -115,8 +131,9 @@ import java.time.LocalDate
 sealed interface Screen {
     data object Home : Screen
     data class CreditDetail(val id: String) : Screen
-    data class CreditEdit(val id: String?) : Screen
-    data class GiftPaste(val text: String) : Screen
+    data class CreditEdit(val id: String?, val method: CardInput = CardInput.MANUAL) : Screen
+    data class GiftPaste(val text: String, val method: GiftInput? = null) : Screen
+    data object Settings : Screen
     data class GiftDetail(val id: String) : Screen
     data class GiftEdit(val id: String?) : Screen
     data object GiftPay : Screen
@@ -146,9 +163,19 @@ fun VaultApp(
     var stack by remember { mutableStateOf(listOf<Screen>(Screen.Home)) }
     var tab by rememberSaveable { mutableStateOf(Tab.CREDIT) }
     /** Credit card just added: the list flies it into place once, then clears this. */
+    val modern = isModern
+    var capture by remember { mutableStateOf(false) }
+    var savedId by remember { mutableStateOf<String?>(null) }
+    val destination = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var newCardId by remember { mutableStateOf<String?>(null) }
     /** "Hide for now" on the privacy warning lasts until the vault locks. */
     var privacyBannerHidden by remember { mutableStateOf(false) }
+    var giftCapture by remember { mutableStateOf(false) }
+    val commands = remember { HomeCommands() }
+    val flight = remember { CardFlight() }
+    val dockSlot = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+    val tilt = rememberTilt(active && modern)
+    val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -159,6 +186,33 @@ fun VaultApp(
         snackbar.currentSnackbarData?.dismiss() // the newest message replaces the last one instead of queueing
         scope.launch { snackbar.showSnackbar(msg) }
     }
+    val accessibility = androidx.compose.ui.platform.LocalAccessibilityManager.current
+    /** The removed cards live only in this message: it goes, and they go, after a few seconds or when the vault locks. */
+    fun undoable(msg: String, restore: () -> Unit) {
+        snackbar.currentSnackbarData?.dismiss()
+        val time = accessibility?.calculateRecommendedTimeoutMillis(6000, true, true, true) ?: 6000
+        scope.launch {
+            val answer = withTimeoutOrNull(time) { snackbar.showSnackbar(msg, "Undo", duration = SnackbarDuration.Indefinite) }
+            if (answer == SnackbarResult.ActionPerformed) restore()
+        }
+    }
+    fun removeCredit(id: String) {
+        val gone = data.creditCards.withIndex().filter { it.value.id == id }
+        repo.deleteCredit(id)
+        if (!modern) toast("Card deleted")
+        else undoable("Card deleted") { repo.update { v -> v.copy(creditCards = v.creditCards.putBack(gone) { it.id }) } }
+    }
+    fun removeGifts(ids: Set<String>) {
+        val gone = data.giftCards.withIndex().filter { it.value.id in ids }
+        repo.deleteGifts(ids)
+        if (modern) undoable(if (gone.size == 1) "Gift card deleted" else "${gone.size} gift cards deleted") {
+            repo.update { v -> v.copy(giftCards = v.giftCards.putBack(gone) { it.id }) }
+        }
+    }
+    val ignition = LocalIgnition.current
+    val appearance = LocalAppearance.current
+    SideEffect { LauncherIcon.hold = stack.size > 1 }
+    fun goModern() = ignition.start { appearance.switchExperience(true); home() }
     val focus = LocalFocusManager.current
     LaunchedEffect(stack.size) { focus.clearFocus() }
 
@@ -167,6 +221,10 @@ fun VaultApp(
         if (!active) {
             focus.clearFocus(force = true)
             keyboard?.hide()
+            capture = false
+            giftCapture = false
+            if (modern) snackbar.currentSnackbarData?.dismiss() // may hold a deleted card for Undo
+            savedId = null
             privacyBannerHidden = false
             // Only forms are kept under the lock: a card's details page on top is closed. One under an
             // edit form stays, since changing the stack below would rebuild the form, empty.
@@ -188,30 +246,47 @@ fun VaultApp(
             val pages = updateTransition(stack, label = "pages")
             // Home stays alive under the pages, so scroll position, search and filters are still there on return.
             val covered = pages.currentState.size > 1 && pages.targetState.size > 1
-            val drift by pages.animateFloat({ tween(if (targetState.size > 1) 340 else 280, easing = Motion.page) }, label = "drift") { if (it.size > 1) 1f else 0f }
+            // A card's details grow out of the card itself, so the list underneath stays put for them.
+            fun detailId(s: List<Screen>) = if (!modern) null else when (val d = s.getOrNull(1)) {
+                is Screen.CreditDetail -> d.id
+                is Screen.GiftDetail -> d.id
+                else -> null
+            }
+            val shownId = detailId(pages.targetState) ?: detailId(pages.currentState)
+            SideEffect { if (flight.id != shownId) flight.id = shownId }
+            val drift by pages.animateFloat({ tween(if (targetState.size > 1) 340 else 280, easing = Motion.page) }, label = "drift") {
+                if (it.size > 1 && detailId(it) == null) 1f else 0f
+            }
             Box(
                 (if (covered) Modifier.fillMaxSize().drawWithContent { }.clearAndSetSemantics { } else Modifier.fillMaxSize())
                     .graphicsLayer { translationX = -size.width * 0.2f * drift },
             ) {
-                HomeScreen(
-                    repo = repo, tab = tab, onTab = { tab = it },
-                    onLock = onLock, onExternalLaunch = onExternalLaunch, onToast = ::toast,
-                    autoLock = autoLock, onAutoLockChange = onAutoLockChange,
-                    onAppearance = { push(Screen.Appearance) },
-                    onSecurity = { push(Screen.Security) },
-                    onSupport = { push(Screen.Support) },
-                    onDebugLogs = { push(Screen.DebugLogs) },
-                    onPrivacyCheck = { push(Screen.PrivacyCheck) },
-                    privacyBannerHidden = privacyBannerHidden,
-                    onHidePrivacyBanner = { privacyBannerHidden = true },
-                    onAddCredit = { push(Screen.CreditEdit(null)) },
-                    onOpenCredit = { push(Screen.CreditDetail(it)) },
-                    onAddGift = { push(Screen.GiftPaste("")) },
-                    onOpenGift = { push(Screen.GiftDetail(it)) },
-                    onPayGift = { push(Screen.GiftPay) },
-                    newCardId = newCardId,
-                    onNewCardShown = { newCardId = null },
-                )
+                androidx.compose.runtime.CompositionLocalProvider(LocalWalletMotion provides (stack.size == 1), LocalSavedDestination provides destination,
+                    LocalCardFlight provides flight, LocalDockSlot provides dockSlot, LocalTilt provides tilt) {
+                    HomeScreen(
+                        repo = repo, tab = tab, onTab = { tab = it }, commands = commands, onSettings = { push(Screen.Settings) },
+                        onDeleteCredit = ::removeCredit, onDeleteGifts = ::removeGifts,
+                        onLock = onLock, onExternalLaunch = onExternalLaunch, onToast = ::toast,
+                        autoLock = autoLock, onAutoLockChange = onAutoLockChange,
+                        onAppearance = { push(Screen.Appearance) },
+                        onSecurity = { push(Screen.Security) },
+                        onSupport = { push(Screen.Support) },
+                        onDebugLogs = { push(Screen.DebugLogs) },
+                        onPrivacyCheck = { push(Screen.PrivacyCheck) },
+                        privacyBannerHidden = privacyBannerHidden,
+                        onHidePrivacyBanner = { privacyBannerHidden = true },
+                        onModern = ::goModern,
+                        onAddCredit = { if (modern) capture = true else push(Screen.CreditEdit(null)) },
+                        onOpenCredit = { push(Screen.CreditDetail(it)) },
+                        onEditCredit = { push(Screen.CreditEdit(it)) },
+                        onAddGift = { if (modern) giftCapture = true else push(Screen.GiftPaste("")) },
+                        onOpenGift = { push(Screen.GiftDetail(it)) },
+                        onEditGift = { push(Screen.GiftEdit(it)) },
+                        onPayGift = { push(Screen.GiftPay) },
+                        newCardId = newCardId,
+                        onNewCardShown = { newCardId = null },
+                    )
+                }
             }
             pages.AnimatedContent(
                 Modifier.fillMaxSize(),
@@ -219,6 +294,14 @@ fun VaultApp(
                 transitionSpec = {
                     // The upper page slides over the one below, which drifts a little the same way; Back is the reverse, slightly quicker.
                     val forward = targetState.size >= initialState.size
+                    // The page animates itself: see flightTarget and pageReveal.
+                    if (minOf(targetState.size, initialState.size) == 1 && (detailId(targetState) ?: detailId(initialState)) != null &&
+                        maxOf(targetState.size, initialState.size) == 2
+                    ) {
+                        val still = EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
+                        still.targetContentZIndex = targetState.size.toFloat()
+                        return@AnimatedContent still using null
+                    }
                     val move = tween<IntOffset>(if (forward) 340 else 280, easing = Motion.page)
                     val change = if (forward) slideInHorizontally(move) { it } togetherWith slideOutHorizontally(move) { -it / 5 }
                     else slideInHorizontally(move) { -it / 5 } togetherWith slideOutHorizontally(move) { it }
@@ -228,13 +311,16 @@ fun VaultApp(
             ) { here ->
                 // A page that is already leaving ignores further taps on Back.
                 fun close() { if (here == stack) pop() }
+                val overHome = here.size == 2 && detailId(here) != null && minOf(pages.currentState.size, pages.targetState.size) == 1
+                val reveal = if (here.size == 2 && detailId(here) != null) rememberReveal(overHome) else null
+                androidx.compose.runtime.CompositionLocalProvider(LocalPageReveal provides reveal, LocalCardFlight provides flight, LocalTilt provides tilt) {
                 when (val s = here.last()) {
                     Screen.Home -> Unit
 
                     is Screen.CreditDetail -> Held(data.creditCards.find { it.id == s.id }, ::close) { card ->
                         CreditDetailScreen(
                             card = card, onBack = ::close, onEdit = { push(Screen.CreditEdit(card.id)) },
-                            onDelete = { repo.deleteCredit(card.id); close(); toast("Card deleted") },
+                            onDelete = { removeCredit(card.id); close() },
                             onSaveNotes = { n -> repo.upsertCredit(card.copy(notes = n)) },
                             onTogglePin = { repo.upsertCredit(card.copy(pinned = !card.pinned)) },
                             onExternalLaunch = onExternalLaunch,
@@ -248,14 +334,21 @@ fun VaultApp(
                         val taken = remember { NumberKeys.setOf(data.creditCards.filter { it.id != s.id }.map { it.number }) }
                         CreditEditScreen(
                             existing = existing,
+                            method = s.method,
+                            recentBanks = data.creditCards.sortedByDescending { it.addedAt }.map { it.bank }.filter { it.isNotBlank() }.distinct().take(4),
                             takenNumbers = taken,
+                            savedHolders = data.savedHolders,
                             onBack = ::close,
-                            onSave = { card ->
+                            onSave = { card, saveHolder ->
                                 if (here == stack) {
                                     val isNew = data.creditCards.none { it.id == card.id }
-                                    repo.upsertCredit(card)
+                                    repo.upsertCredit(card, saveHolder)
                                     if (isNew) { tab = Tab.CREDIT; newCardId = card.id }
-                                    close(); toast("Card saved")
+                                    close()
+                                    if (isNew && modern) {
+                                        destination.value = null
+                                        savedId = card.id
+                                    } else toast("Card saved")
                                 }
                             },
                             onExternalLaunch = onExternalLaunch,
@@ -263,7 +356,7 @@ fun VaultApp(
                     }
 
                     is Screen.GiftPaste -> GiftPasteScreen(
-                        initialText = s.text,
+                        initialText = s.text, method = s.method,
                         existingNumbers = remember { NumberKeys.setOf(data.giftCards.map { it.cardNumber }) },
                         ownBrands = remember { data.giftCards.map { it.brand }.distinct() },
                         creditTitles = remember { data.creditCards.map { it.title }.distinct() },
@@ -282,7 +375,7 @@ fun VaultApp(
                         GiftDetailScreen(
                             card = card, onBack = ::close, onEdit = { push(Screen.GiftEdit(card.id)) },
                             onToggleUsed = { repo.upsertGift(card.copy(used = !card.used)) },
-                            onDelete = { repo.deleteGift(card.id); close(); toast("Gift card deleted") },
+                            onDelete = { removeGifts(setOf(card.id)); close(); if (!modern) toast("Gift card deleted") },
                             onSaveNotes = { n -> repo.upsertGift(card.copy(notes = n)) },
                             onUpdate = { repo.upsertGift(it) },
                             onExternalLaunch = onExternalLaunch,
@@ -309,15 +402,46 @@ fun VaultApp(
                     Screen.Support -> SupportScreen(onBack = ::close, onExternalLaunch = onExternalLaunch, onToast = ::toast)
                     Screen.DebugLogs -> DebugLogScreen(onBack = ::close, onExternalLaunch = onExternalLaunch, onToast = ::toast)
                     Screen.PrivacyCheck -> PrivacyCheckScreen(onBack = ::close, onToast = ::toast)
-                    Screen.Appearance -> AppearanceScreen(onBack = ::close)
+                    Screen.Appearance -> AppearanceScreen(onBack = ::close, onModern = ::goModern)
+                    Screen.Settings -> {
+                        val ripple = LocalThemeRipple.current
+                        val look = LocalAppearance.current
+                        val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                        SettingsScreen(
+                            commands, autoLock.label, remember(focused, here == stack) { PrivacyCheck.pending(ctx).size }, onBack = ::close,
+                            onAppearance = { push(Screen.Appearance) }, onSecurity = { push(Screen.Security) },
+                            onPrivacyCheck = { push(Screen.PrivacyCheck) }, onDebugLogs = { push(Screen.DebugLogs) },
+                            onSupport = { push(Screen.Support) },
+                            onReport = { if (openBugReport(ctx)) onExternalLaunch() else toast("No email app found. Write to $SUPPORT_EMAIL") },
+                            onClassic = { scope.launch { ripple.change { look.switchExperience(false); home() } } },
+                        )
+                    }
+                }
                 }
             }
 
+            if (!modern) ExperienceInvite(active && stack.size == 1 && sharedText == null, ::goModern)
+            if (active && stack.size == 1) {
+                if (capture) CaptureSheet({ capture = false }) { method ->
+                    capture = false
+                    push(Screen.CreditEdit(null, method))
+                }
+                if (giftCapture) GiftCaptureSheet({ giftCapture = false }) { method ->
+                    giftCapture = false
+                    push(if (method == GiftInput.MANUAL) Screen.GiftEdit(null) else Screen.GiftPaste("", method))
+                }
+                savedId?.let { id ->
+                    data.creditCards.find { it.id == id }?.let { card ->
+                        SavedCard(card, destination) { savedId = null }
+                    }
+                }
+            }
             SnackbarHost(
                 snackbar,
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
                     .padding(start = 16.dp, end = 16.dp, bottom = if (stack.size == 1) 156.dp else 88.dp),
-            ) { d -> ToastPill(d.visuals.message) }
+            ) { d -> ToastPill(d.visuals.message, d.visuals.actionLabel, d::performAction) }
+            if (modern && active) NoticeHost(Modifier.align(Alignment.TopCenter).statusBarsPadding())
         }
     }
 }
@@ -338,13 +462,20 @@ private fun HomeScreen(
     onPrivacyCheck: () -> Unit,
     privacyBannerHidden: Boolean,
     onHidePrivacyBanner: () -> Unit,
+    onModern: () -> Unit,
     onAddCredit: () -> Unit,
     onOpenCredit: (String) -> Unit,
+    onEditCredit: (String) -> Unit,
     onAddGift: () -> Unit,
     onOpenGift: (String) -> Unit,
+    onEditGift: (String) -> Unit,
     onPayGift: () -> Unit = {},
     newCardId: String? = null,
     onNewCardShown: () -> Unit = {},
+    commands: HomeCommands,
+    onSettings: () -> Unit,
+    onDeleteCredit: (String) -> Unit,
+    onDeleteGifts: (Set<String>) -> Unit,
 ) {
     val data by repo.data.collectAsState()
     val ctx = LocalContext.current
@@ -390,25 +521,49 @@ private fun HomeScreen(
         if (uri != null) importUri = uri
     }
 
-    Scaffold(
+    SideEffect {
+        commands.autoLock = { showAutoLock = true }
+        commands.export = { reauth.confirm("Export backup") { askExportPass = true } }
+        commands.import = { onExternalLaunch(); openDoc.launch(arrayOf("*/*")) }
+    }
+
+    VaultScaffold(
+        floatingDock = true,
         topBar = {
           Column {
             VaultTopBar(
-                title = { Text("TorchKeep", style = MaterialTheme.typography.headlineSmall) },
+                title = {
+                    val total = data.creditCards.size + data.giftCards.size
+                    if (look.modern) GlassTitle() else CapTextScale(1.15f) { Column {
+                        Text("TorchKeep", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
+                        Text(
+                            if (total == 1) "1 card stored" else "$total cards stored",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        )
+                    } }
+                },
                 actions = {
-                    IconButton(onClick = { scope.launch { ripple.change { look.toggle(systemDark) } } }) {
-                        Crossfade(dark, animationSpec = Motion.std(200), label = "theme") { d ->
-                            if (d) Icon(Icons.Rounded.LightMode, "Switch to ${look.light.label} theme")
-                            else Icon(Icons.Rounded.DarkMode, "Switch to ${look.dark.label} theme")
+                    Row(if (look.modern) Modifier.glass() else Modifier) {
+                        IconButton(onClick = { scope.launch { ripple.change { look.toggleActive(systemDark) } } }) {
+                            Crossfade(dark, animationSpec = Motion.std(200), label = "theme") { d ->
+                                if (d) Icon(Icons.Rounded.LightMode, "Switch to ${if (look.modern) "Light" else look.light.label} theme")
+                                else Icon(Icons.Rounded.DarkMode, "Switch to ${if (look.modern) "Dark" else look.dark.label} theme")
+                            }
                         }
+                        IconButton(onClick = onLock) { Icon(Icons.Rounded.Lock, "Lock now") }
+                        IconButton(onClick = { if (look.modern) onSettings() else menu = true }) { if (look.modern) Icon(Icons.Rounded.Settings, "Settings") else Icon(Icons.Rounded.MoreVert, "More") }
                     }
-                    IconButton(onClick = onLock) { Icon(Icons.Rounded.Lock, "Lock now") }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                     VaultMenu(menu, { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Appearance") },
+                            text = { Text(if (look.modern) "Appearance & layout" else "Appearance") },
                             leadingIcon = { Icon(Icons.Rounded.Palette, null) },
                             onClick = { menu = false; onAppearance() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (look.modern) "Use Classic layout" else "Use TorchKeep 2.0") },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                            onClick = { menu = false; if (look.modern) scope.launch { ripple.change { look.switchExperience(false) } } else onModern() },
                         )
                         DropdownMenuItem(
                             text = { Text("Auto-lock") },
@@ -464,7 +619,15 @@ private fun HomeScreen(
           }
         },
         bottomBar = {
-            key(LocalVaultExtras.current) { NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
+            if (look.modern) {
+                val add = if (tab == Tab.CREDIT) onAddCredit.takeIf { data.creditCards.isNotEmpty() }
+                    else onAddGift.takeIf { data.giftCards.isNotEmpty() }
+                // Several cards selected: their actions take the dock's place.
+                AnimatedContent(LocalDockSlot.current.value, contentKey = { it != null }, label = "dock", transitionSpec = {
+                    (slideInVertically(Motion.panel()) { it / 2 } + fadeIn(Motion.std(200))) togetherWith
+                        (slideOutVertically(Motion.std(180)) { it / 2 } + fadeOut(Motion.std(120))) using null
+                }) { slot -> if (slot == null) GlassDock(tab, onTab, add) else DockBar(slot) }
+            } else key(LocalVaultExtras.current) { NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
                 val cs = MaterialTheme.colorScheme
                 val itemColors = NavigationBarItemDefaults.colors(
                     selectedIconColor = cs.onPrimaryContainer, selectedTextColor = cs.onSurface,
@@ -473,7 +636,7 @@ private fun HomeScreen(
                 )
                 NavigationBarItem(
                     selected = tab == Tab.CREDIT, onClick = { onTab(Tab.CREDIT) }, colors = itemColors,
-                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Credit cards") },
+                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Bank cards") },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.GIFT, onClick = { onTab(Tab.GIFT) }, colors = itemColors,
@@ -483,21 +646,24 @@ private fun HomeScreen(
         },
     ) { pad ->
         // Both lists stay alive, so each keeps its scroll position and search.
-        TabPane(tab == Tab.CREDIT) {
+        TabPane(tab == Tab.CREDIT, -1) {
             CreditListContent(
                 data.creditCards, pad, onAddCredit, onOpenCredit,
+                onEdit = onEditCredit,
+                onDelete = onDeleteCredit,
                 onTogglePin = { repo.upsertCredit(it.copy(pinned = !it.pinned)) },
                 onReorder = { repo.reorderCredit(it) },
+                onExternalLaunch = onExternalLaunch,
                 newCardId = newCardId, onNewCardShown = onNewCardShown,
             )
         }
-        TabPane(tab == Tab.GIFT) {
+        TabPane(tab == Tab.GIFT, 1) {
             GiftListContent(
                 data.giftCards, pad, onAddGift, onOpenGift,
                 onTogglePin = { repo.upsertGift(it.copy(pinned = !it.pinned)) },
-                onPay = onPayGift,
+                onPay = onPayGift, onEdit = onEditGift,
                 onUpdate = { repo.upsertGifts(it) },
-                onDelete = { repo.deleteGifts(it) },
+                onDelete = onDeleteGifts,
                 onRemindersChanged = { repo.resyncReminders() },
                 onExternalLaunch = onExternalLaunch,
                 onToast = onToast,
@@ -527,7 +693,7 @@ private fun HomeScreen(
                     ).padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = mode == autoLock, onClick = null)
+                    VaultRadio(mode == autoLock)
                     Spacer(Modifier.width(12.dp))
                     Text(mode.label)
                 }
@@ -606,7 +772,7 @@ private fun HomeScreen(
                         importUri = null
                         onToast(
                             if (cc + gc == 0) "Nothing new in this backup. Every card is already here."
-                            else "Imported $cc credit card${if (cc == 1) "" else "s"} and $gc gift card${if (gc == 1) "" else "s"}",
+                            else "Imported $cc bank card${if (cc == 1) "" else "s"} and $gc gift card${if (gc == 1) "" else "s"}",
                         )
                     }.onFailure { e ->
                         if (e !is BackupCrypto.WrongPassphraseException && e !is BackupCrypto.NotABackupException) ErrorLog.record(ctx, "Import backup", e)
@@ -631,23 +797,58 @@ private fun HomeScreen(
     }
 }
 
+/** Undo: returns [removed] cards to the places they had, skipping any that are already back. */
+internal fun <T> List<T>.putBack(removed: List<IndexedValue<T>>, id: (T) -> String): List<T> = toMutableList().apply {
+    removed.forEach { (at, card) -> if (none { id(it) == id(card) }) add(at.coerceAtMost(size), card) }
+}
+
+/** Drives a details page opening over the list. At rest, and under a form, everything is simply in place. */
+@Composable
+private fun AnimatedContentScope.rememberReveal(moving: Boolean): PageReveal {
+    val hero = transition.animateFloat({
+        if (targetState == EnterExitState.Visible) spring(.84f, 330f) else spring(.92f, 420f)
+    }, label = "hero") { if (it == EnterExitState.Visible) 1f else 0f }
+    val rest = transition.animateFloat({
+        if (targetState == EnterExitState.Visible) tween(300, 40, Motion.out) else tween(200, easing = Motion.out)
+    }, label = "rest") { if (it == EnterExitState.Visible) 1f else 0f }
+    val live = rememberUpdatedState(moving)
+    return remember(hero, rest) {
+        PageReveal(derivedStateOf { if (live.value) hero.value else 1f }, derivedStateOf { if (live.value) rest.value else 1f })
+    }
+}
+
 /** One of the two home lists. The hidden one is kept but not placed, so it can't be seen, touched or read aloud. */
 @Composable
-private fun TabPane(visible: Boolean, content: @Composable () -> Unit) {
+private fun TabPane(visible: Boolean, side: Int, content: @Composable () -> Unit) {
     val alpha by animateFloatAsState(if (visible) 1f else 0f, Motion.std(if (visible) 180 else 90), label = "tab")
+    val modern = isModern
     val shown = visible || alpha > 0f
     Box(
-        Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }
+        Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha; if (modern) translationX = (1f - alpha) * side * 56.dp.toPx() }
             .layout { m, c -> val p = m.measure(c); layout(p.width, p.height) { if (shown) p.place(0, 0) } },
-    ) { content() }
+    ) {
+        val moving = LocalWalletMotion.current && visible
+        androidx.compose.runtime.CompositionLocalProvider(LocalWalletMotion provides moving, content = content)
+    }
 }
 
 @Composable
-private fun ToastPill(message: String) {
+private fun ToastPill(message: String, action: String? = null, onAction: () -> Unit = {}) {
+    if (isModern) {
+        NoticePill(message, null, null, null, action, onAction = onAction)
+        return
+    }
     Surface(
         shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         shadowElevation = 4.dp,
-    ) { Text(message, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium) }
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(message, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            if (action != null) TextButton(onAction) {
+                Text(action, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
 }
 
 @Composable
@@ -717,7 +918,7 @@ private fun SecurityScreen(strongBox: Boolean, onBack: () -> Unit) {
         "Hardware-backed key" to (if (strongBox) "Your vault key lives in this phone's StrongBox secure chip." else "Your vault key lives in this phone's Trusted Execution Environment (secure hardware)."),
         "Unlock every time" to "The hardware key works only after a fresh fingerprint or screen-lock check, every single time.",
         "AES-256-GCM encryption" to "All cards are stored in one encrypted file. The decryption key exists in memory only while the vault is open.",
-        "Auto-lock" to "More → Auto-lock sets how long the vault stays open while you're away. Immediately also locks after 2 minutes without a touch and allows 2 minutes for selected app-launched activities. Turning off the screen locks the vault with every setting.",
+        "Auto-lock" to "${if (isModern) "Settings" else "More"} → Auto-lock sets how long the vault stays open while you're away. Immediately also locks after 2 minutes without a touch and allows 2 minutes for selected app-launched activities. Turning off the screen locks the vault with every setting.",
         "No screenshots" to "Screenshots and screen recording are blocked, and the app shows blank in Recents.",
         "Clipboard hygiene" to "Copied numbers are marked sensitive (hidden from previews) and wiped after 45 seconds. Some keyboards, like Samsung Keyboard, still save them in their own clipboard history; Gboard doesn't.",
         "Hidden from screen readers" to "On Android 14+, apps with accessibility access can't read TorchKeep's screen. Real assistive tools like TalkBack still work.",
@@ -725,7 +926,7 @@ private fun SecurityScreen(strongBox: Boolean, onBack: () -> Unit) {
         "No cloud backup" to "Android backup and phone-to-phone transfer are switched off for this app.",
         "Your own backup" to "Export creates a file encrypted with your passphrase (PBKDF2-SHA256 600k rounds + AES-256-GCM). Keep it and the passphrase safe.",
     )
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("How your data is protected") },

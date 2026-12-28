@@ -9,6 +9,61 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppearanceTest {
+    @Test fun newAndRetiredCarouselPreferencesUseFullCards() {
+        assertEquals(CardView.CARDS, Appearance(FakePrefs()).glassView)
+        assertEquals(CardView.CARDS, Appearance(FakePrefs("glass_view" to "DECK")).glassView)
+        assertEquals(CardView.COMPACT, Appearance(FakePrefs("glass_view" to "COMPACT")).glassView)
+    }
+
+
+    @Test fun switchingExperiencesKeepsIndependentSettings() {
+        val prefs = FakePrefs("theme" to "BEIGE", "font" to "INTER", "text_size" to "LARGE")
+        Appearance(prefs).apply {
+            assertTrue("Classic is the default", !modern)
+            switchExperience(true)
+            toggleActive(systemDark = false)
+            setGlassScale(TextSize.SMALL)
+            pickGlassView(CardView.STACK)
+            switchExperience(false)
+        }
+        Appearance(prefs).apply {
+            assertTrue(!modern)
+            assertEquals(ThemeChoice.BEIGE, theme)
+            assertEquals(FontChoice.INTER, font)
+            assertEquals(TextSize.LARGE.scale, activeScale)
+            toggleActive(systemDark = false)
+            assertEquals(ThemeChoice.DARK, theme)
+            switchExperience(true)
+        }
+        Appearance(prefs).apply {
+            assertTrue(modern)
+            assertTrue(glassDark(false))
+            assertEquals(TextSize.SMALL.scale, activeScale)
+            assertEquals(CardView.STACK, glassView)
+        }
+    }
+
+    @Test fun inviteToTheNewLookComesOnce() {
+        val prefs = FakePrefs()
+        Appearance(prefs).apply { assertTrue(inviteDue); inviteShown(); assertTrue(!inviteDue) }
+        assertTrue(!Appearance(prefs).inviteDue) // after a restart
+    }
+
+    @Test fun peopleWhoAlreadySwitchedAreNotInvited() {
+        val prefs = FakePrefs()
+        Appearance(prefs).apply { switchExperience(true); assertTrue(!inviteDue); switchExperience(false); assertTrue(!inviteDue) }
+        assertTrue(!Appearance(FakePrefs("modern_ui" to false)).inviteDue)
+    }
+
+    @Test fun dotsStepAsideAfterThreeSwipesAndStayAway() {
+        val prefs = FakePrefs()
+        val a = Appearance(prefs)
+        repeat(2) { a.countSwipe() }
+        assertTrue(!a.swipeLearned)
+        a.countSwipe()
+        assertTrue(a.swipeLearned)
+        assertTrue(Appearance(prefs).swipeLearned)
+    }
 
     @Test fun newInstallFollowsThePhone() {
         val a = Appearance(FakePrefs())

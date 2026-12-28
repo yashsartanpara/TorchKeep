@@ -26,6 +26,8 @@ import com.captaintorch.vault.data.GiftBrands
 import com.captaintorch.vault.data.GiftCard
 import com.captaintorch.vault.ui.Fmt
 import com.captaintorch.vault.ui.SecureClipboard
+import com.captaintorch.vault.ui.modernLook
+import com.captaintorch.vault.ui.notificationTint
 
 /**
  * "Redeem" gift cards: a private notification with Code / PIN copy buttons, so a gift card can be added
@@ -64,7 +66,7 @@ object RedeemSession {
         ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Starts (or replaces) the session for [cards], in this order. Returns false if notifications are off. */
-    fun start(c: Context, cards: List<GiftCard>): Boolean {
+    fun start(c: Context, cards: List<GiftCard>, codeCopied: Boolean = false): Boolean {
         val app = c.applicationContext
         if (cards.isEmpty() || !hasPermission(app) || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
         queue.forEach { it.wipe() }
@@ -77,7 +79,7 @@ object RedeemSession {
             )
         }
         index = 0
-        copied = null
+        copied = if (codeCopied) "Code" else null
         if (!listening) {
             ContextCompat.registerReceiver(app, screenOff, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
             listening = true
@@ -149,14 +151,17 @@ object RedeemSession {
     private fun miniCard(c: Context, e: Entry): Bitmap {
         val d = c.resources.displayMetrics.density
         val w = (46 * d).toInt(); val h = (29 * d).toInt()
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val k = if (modernLook(c)) 1.25f else 1f // 2.0 shows it larger
+        val bmp = Bitmap.createBitmap((w * k).toInt(), (h * k).toInt(), Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
+        cv.scale(k, k)
         val r = 4.5f * d
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = e.color }
         cv.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, paint)
         // The brand's second colour as a quarter circle in the corner, like the app's brand tiles
         cv.save()
-        cv.clipRect(0f, 0f, w.toFloat(), h.toFloat())
+        if (k > 1f) cv.clipPath(android.graphics.Path().apply { addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, android.graphics.Path.Direction.CW) })
+        else cv.clipRect(0f, 0f, w.toFloat(), h.toFloat())
         paint.color = e.accent ?: 0x24FFFFFF
         cv.drawCircle(w.toFloat(), h.toFloat(), h * 0.62f, paint)
         cv.restore()
@@ -180,20 +185,26 @@ object RedeemSession {
         val count = if (queue.size > 1) "  ${index + 1} of ${queue.size}" else ""
         val title = "${e.brand}$count"
         val sub = listOfNotNull("••••  ${e.last4}", e.value).joinToString("  ·  ")
-        val body = RemoteViews(c.packageName, R.layout.notif_pay).apply {
+        val modern = modernLook(c)
+        val body = RemoteViews(c.packageName, if (modern) R.layout.notif_modern else R.layout.notif_pay).apply {
             setImageViewBitmap(R.id.pay_card, miniCard(c, e))
             setTextViewText(R.id.pay_title, title)
-            setTextViewText(R.id.pay_sub, "$sub   ·   " + (copied?.let { "✓ $it copied" } ?: "tap to copy"))
+            setTextViewText(R.id.pay_sub, "$sub   ·   " + (copied?.let { if (modern) "✓ $it" else "✓ $it copied" } ?: if (modern) "Tap to copy" else "tap to copy"))
             setChronometer(R.id.pay_timer, SystemClock.elapsedRealtime() + leftMs, null, true)
             setChronometerCountDown(R.id.pay_timer, true)
         }
+        // Folded, 2.0 gives the timer's room to the text; opened, it comes back beside the copy buttons
+        val folded = if (modern) RemoteViews(body).apply {
+            setViewVisibility(R.id.pay_timer, android.view.View.GONE)
+            copied?.let { setTextViewText(R.id.pay_sub, "••••  ${e.last4}   ·   ✓ $it copied") }
+        } else body
         val b = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFEA580C.toInt())
+            .setColor(notificationTint(modern))
             .setContentTitle(title)
-            .setContentText("$sub  ·  tap to copy")
+            .setContentText("$sub  ·  ${copied?.takeIf { modern }?.let { "$it copied" } ?: "tap to copy"}")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(body)
+            .setCustomContentView(folded)
             .setCustomBigContentView(body)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

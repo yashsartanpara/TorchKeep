@@ -20,6 +20,7 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
@@ -56,7 +57,8 @@ import com.captaintorch.vault.ui.VaultApp
 import com.captaintorch.vault.ui.VaultTheme
 import javax.crypto.Cipher
 
-class MainActivity : FragmentActivity() {
+/** The app's one screen. Launcher icons are aliases of it in the manifest: ".MainActivity" (Classic) and ".GlassLauncher" (2.0). */
+class VaultActivity : FragmentActivity() {
 
     private lateinit var repo: VaultRepository
     private lateinit var prompt: BiometricPrompt
@@ -67,6 +69,7 @@ class MainActivity : FragmentActivity() {
     private var autoLock by mutableStateOf(AutoLock.IMMEDIATELY)
     private lateinit var appearance: Appearance
     private val ripple = ThemeRipple()
+    private val ignition = com.captaintorch.vault.ui.Ignition()
     /** What the gate shows while it fades away after unlocking. */
     private var lastGate: Gate = Gate.Locked
 
@@ -127,7 +130,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             VaultTheme(appearance) {
-                CompositionLocalProvider(LocalThemeRipple provides ripple) {
+                CompositionLocalProvider(LocalThemeRipple provides ripple, com.captaintorch.vault.ui.LocalIgnition provides ignition) {
                     ThemeRippleHost(ripple) {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                             val g = gate
@@ -143,28 +146,32 @@ class MainActivity : FragmentActivity() {
                                     sharedText = sharedText,
                                     onSharedConsumed = { sharedText = null },
                                     onLock = {
-                                        com.captaintorch.vault.pay.PaySession.end(this@MainActivity)
-                                        com.captaintorch.vault.pay.RedeemSession.end(this@MainActivity)
+                                        com.captaintorch.vault.pay.PaySession.end(this@VaultActivity)
+                                        com.captaintorch.vault.pay.RedeemSession.end(this@VaultActivity)
                                         lock(keepDraft = false)
                                     },
                                     onExternalLaunch = { externalPending = true },
                                     autoLock = autoLock,
                                     onAutoLockChange = {
                                         autoLock = it
-                                        UiPrefs.setAutoLock(this@MainActivity, it)
+                                        UiPrefs.setAutoLock(this@VaultActivity, it)
                                         restartIdleTimer()
                                     },
                                     strongBox = KeyManager.isStrongBox(),
                                     active = active,
                                 )
                             } }
+                            if (active) com.captaintorch.vault.ui.IgnitionHost(ignition)
                             AnimatedVisibility(
                                 g != Gate.Unlocked,
                                 enter = fadeIn(Motion.std(160)),
-                                exit = fadeOut(Motion.std(220)) + scaleOut(Motion.std(220), targetScale = 1.04f),
+                                // 2.0 holds just long enough for the torch to catch light, then the cards rise behind it.
+                                exit = if (appearance.modern) fadeOut(tween(230, delayMillis = 190))
+                                else fadeOut(Motion.std(220)) + scaleOut(Motion.std(220), targetScale = 1.04f),
                             ) {
                                 GateScreen(
                                     gate = lastGate,
+                                    opening = g == Gate.Unlocked,
                                     onUnlock = ::startUnlock,
                                     onEraseVault = {
                                         appAlive = false
@@ -211,6 +218,8 @@ class MainActivity : FragmentActivity() {
         started = false
         handler.removeCallbacks(scheduledLock)
         super.onStop()
+        // Not while a camera, file picker or PIN screen TorchKeep opened is in front: the user is coming straight back.
+        if (!externalPending) com.captaintorch.vault.ui.LauncherIcon.sync(this, appearance.modern)
         if (gate != Gate.Unlocked) return
         stoppedAt = SystemClock.elapsedRealtime()
         val delay = autoLock.delayMs(externalPending) ?: return
@@ -350,7 +359,7 @@ class MainActivity : FragmentActivity() {
                     handler.postDelayed({ startMoveToV2() }, MOVE_PROMPT_DELAY_MS)
                 }
             } catch (e: Exception) {
-                ErrorLog.record(this@MainActivity, "Unlock: decrypt vault", e)
+                ErrorLog.record(this@VaultActivity, "Unlock: decrypt vault", e)
                 Session.close()
                 gate = Gate.Broken("Couldn't decrypt the vault (${e.javaClass.simpleName}).")
             } finally {

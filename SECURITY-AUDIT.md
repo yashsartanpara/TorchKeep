@@ -17,7 +17,7 @@ TorchKeep stores credit card numbers, CVVs and gift card codes, so it should be 
 
 ## Method
 
-1. **Manual code review** of everything under `app/src/main`: the manifest, the key setup and encryption (`security/`), unlock and auto-lock (`MainActivity.kt`), storage (`data/VaultRepository.kt`), backup export and import, clipboard, the Pay notification, reminders, debug logs, photo scan, NFC, and every component other apps can reach.
+1. **Manual code review** of everything under `app/src/main`: the manifest, the key setup and encryption (`security/`), unlock and auto-lock (`VaultActivity.kt`), storage (`data/VaultRepository.kt`), backup export and import, clipboard, the Pay notification, reminders, debug logs, photo scan, NFC, and every component other apps can reach.
 2. **The final merged manifest** of the release build, to see what the libraries add (permissions, services, receivers, providers).
 3. **Semgrep with OWASP MASTG rules**, on the Kotlin source and on Java decompiled from the built APK with [jadx](https://github.com/skylot/jadx) (most rules are written for Java):
    - [OWASP/mastg `rules/`](https://github.com/OWASP/mastg/tree/master/rules): 52 rules
@@ -72,7 +72,7 @@ TorchKeep stores credit card numbers, CVVs and gift card codes, so it should be 
 | `MSTG-AUTH-8` | 1 | The S1 fix itself. |
 | `MSTG-CODE-8_3` | 1 | A Compose lambda in decompiled code. |
 | Notifications (`sensitive-data-in-notifications`) | 8 | Pay shows only the card name and last 4 digits and is hidden on the lock screen. Reminders show generic text on the lock screen and never include numbers, CVVs, codes or PINs. |
-| Exported components (`MSTG-PLATFORM-4_3`) | 3 | MainActivity (launcher and share target), RescheduleReceiver (system broadcasts only) and androidx's ProfileInstallReceiver (needs the system `DUMP` permission). |
+| Exported components (`MSTG-PLATFORM-4_3`) | 3 | VaultActivity (launcher, through two icon aliases, and share target), RescheduleReceiver (system broadcasts only) and androidx's ProfileInstallReceiver (needs the system `DUMP` permission). |
 | `debuggable` | 2 | The scan used a debug build. Play builds are not debuggable. |
 | SDK version, backup settings, FLAG_SECURE, overlay and accessibility protection, text fields, notification permission | 23 | The rules point at TorchKeep's own protections or at normal code. |
 

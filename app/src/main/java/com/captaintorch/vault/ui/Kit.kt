@@ -1,5 +1,12 @@
 package com.captaintorch.vault.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -121,7 +128,7 @@ fun shade(target: Color, ms: Int = 160): Color =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit = {}) {
-    Box(Modifier.background(MaterialTheme.colorScheme.background)) {
+    Box(if (isModern) Modifier else Modifier.background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
             title = title, navigationIcon = navigationIcon, actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
@@ -133,7 +140,7 @@ fun VaultTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () ->
 @Composable
 fun isTight(): Boolean {
     val c = LocalConfiguration.current
-    return c.screenWidthDp / (c.fontScale * LocalAppearance.current.size.scale) < 350f
+    return c.screenWidthDp / (c.fontScale * LocalAppearance.current.activeScale) < 350f
 }
 
 /** Width of [text] on one line, for deciding what fits beside it. */
@@ -148,7 +155,7 @@ fun textWidth(text: String, style: TextStyle): Dp {
 @Composable
 fun CapTextScale(max: Float, content: @Composable () -> Unit) {
     val d = LocalDensity.current
-    val limit = max / LocalAppearance.current.size.scale
+    val limit = max / LocalAppearance.current.activeScale
     CompositionLocalProvider(LocalDensity provides if (d.fontScale > limit) Density(d.density, limit) else d, content = content)
 }
 
@@ -161,11 +168,13 @@ fun Panel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = MaterialTheme.shapes.medium
+    val pane = if (isModern) modifier.glass(shape) else modifier
+    val fill = if (isModern && color == MaterialTheme.colorScheme.surfaceContainer) Color.Transparent else color
     if (onClick == null) {
-        Surface(modifier, shape, color) { Column(content = content) }
+        Surface(pane, shape, fill) { Column(content = content) }
     } else {
         val source = remember { MutableInteractionSource() }
-        Surface(onClick, modifier.pressScale(source, 0.985f), shape = shape, color = color, interactionSource = source) { Column(content = content) }
+        Surface(onClick, pane.pressScale(source, 0.985f), shape = shape, color = fill, interactionSource = source) { Column(content = content) }
     }
 }
 
@@ -197,7 +206,8 @@ fun SoftButton(
     val source = remember { MutableInteractionSource() }
     val cs = MaterialTheme.colorScheme
     Button(
-        onClick, modifier.heightIn(min = 44.dp).pressScale(source), enabled, MaterialTheme.shapes.medium,
+        onClick, modifier.heightIn(min = 44.dp).pressScale(source)
+            .then(if (isModern) Modifier.glass(MaterialTheme.shapes.medium) else Modifier), enabled, MaterialTheme.shapes.medium,
         ButtonDefaults.buttonColors(
             containerColor = LocalVaultExtras.current.fill, contentColor = cs.onSurface,
             disabledContainerColor = LocalVaultExtras.current.fill, disabledContentColor = cs.onSurfaceVariant,
@@ -230,7 +240,8 @@ fun <T> Segmented(options: List<Segment<T>>, selected: T, onSelect: (T) -> Unit,
     val x = LocalVaultExtras.current
     val index = options.indexOfFirst { it.value == selected }.coerceAtLeast(0)
     val pos by animateFloatAsState(index.toFloat(), Motion.quick(), label = "segment")
-    val thumb = if (x.dark) x.fillStrong else cs.surfaceBright
+    val modern = isModern
+    val thumb = if (modern) cs.primary else if (x.dark) x.fillStrong else cs.surfaceBright
     Row(
         modifier.height(height).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant).padding(3.dp)
             .drawBehind {
@@ -244,7 +255,7 @@ fun <T> Segmented(options: List<Segment<T>>, selected: T, onSelect: (T) -> Unit,
     ) {
         options.forEach { o ->
             val on = o.value == selected
-            val fg = shade(if (on) cs.onSurface else cs.onSurfaceVariant)
+            val fg = shade(if (on && modern) cs.onPrimary else if (on) cs.onSurface else cs.onSurfaceVariant)
             Box(
                 Modifier.weight(1f).fillMaxHeight()
                     .selectable(on, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(o.value) },
@@ -300,7 +311,7 @@ fun VaultField(
     key(LocalVaultExtras.current) { TextField(
         value, onValueChange, modifier, textStyle = textStyle, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
         trailingIcon = trailingIcon, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, singleLine = singleLine, minLines = minLines, maxLines = maxLines, shape = shape,
+        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, singleLine = singleLine, minLines = minLines, maxLines = maxLines, shape = if (isModern) RoundedCornerShape(18.dp) else shape,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = focus, unfocusedContainerColor = rest,
             errorContainerColor = cs.errorContainer, disabledContainerColor = cs.surfaceVariant,
@@ -314,7 +325,7 @@ fun VaultField(
 @Composable
 fun VaultMenu(expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     DropdownMenu(
-        expanded, onDismiss, modifier, shape = RoundedCornerShape(14.dp),
+        expanded, onDismiss, modifier, shape = if (isModern) MaterialTheme.shapes.medium else RoundedCornerShape(14.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 0.dp, shadowElevation = 6.dp, content = content,
     )
 }
@@ -403,7 +414,7 @@ fun VaultDialog(
             Surface(
                 Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 420.dp).fillMaxWidth()
                     .graphicsLayer { alpha = p; val s = 0.95f + 0.05f * p; scaleX = s; scaleY = s },
-                shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = if (isModern) MaterialTheme.shapes.extraLarge else RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 val short = LocalConfiguration.current.screenHeightDp < 480
                 Column { if (hero != null && !short) hero()
@@ -428,12 +439,24 @@ fun VaultDialog(
 // ── Entrance ─────────────────────────────────────────────────────────────────
 
 /** One entrance for a whole list: the first few rows rise in as a wave, the rest arrive with the last of them. */
-class ListEntrance { internal val clock = Animatable(0f) }
+class ListEntrance { internal val clock = Animatable(0f); internal var lift = 14f }
 
 @Composable
 fun rememberListEntrance(start: Boolean): ListEntrance {
-    val e = remember { ListEntrance() }
-    LaunchedEffect(start) { if (start && e.clock.value < 1f) e.clock.animateTo(1f, androidx.compose.animation.core.tween(460, easing = androidx.compose.animation.core.LinearEasing)) }
+    val modern = isModern
+    val e = remember { ListEntrance().apply { if (modern) lift = 64f } }
+    val open = LocalVaultActive.current
+    LaunchedEffect(start, open) {
+        if (modern && !open) {
+            // Locked: the cards rise again behind the torch at the next unlock.
+            e.clock.snapTo(0f)
+            e.lift = 64f
+        } else if (start && e.clock.value < 1f) {
+            if (e.lift > 14f) kotlinx.coroutines.delay(120)
+            e.clock.animateTo(1f, androidx.compose.animation.core.tween(460, easing = androidx.compose.animation.core.LinearEasing))
+            e.lift = 14f
+        }
+    }
     return e
 }
 
@@ -445,7 +468,8 @@ fun Modifier.enterIn(e: ListEntrance, index: Int): Modifier = graphicsLayer {
     if (ms >= 460f) return@graphicsLayer
     val p = Motion.out.transform(((ms - STEPS[index.coerceIn(0, STEPS.lastIndex)]) / 300f).coerceIn(0f, 1f))
     alpha = p
-    translationY = (1f - p) * 14.dp.toPx()
+    translationY = (1f - p) * e.lift.dp.toPx()
+    if (e.lift > 14f) { scaleX = .92f + .08f * p; scaleY = scaleX }
 }
 
 /** Keeps showing the last value while a page slides away after its item was deleted. */
@@ -455,4 +479,33 @@ fun <T : Any> Held(value: T?, onMissing: () -> Unit, content: @Composable (T) ->
     if (value != null && value != last) last = value
     val v = value ?: last
     if (v != null) content(v) else LaunchedEffect(Unit) { onMissing() }
+}
+
+/** Round tick in 2.0, Material's checkbox in Classic. */
+@Composable
+internal fun VaultCheckbox(checked: Boolean, onChange: ((Boolean) -> Unit)?) {
+    if (!isModern) return androidx.compose.material3.Checkbox(checked, onChange)
+    Box(
+        (if (onChange == null) Modifier else Modifier.minimumInteractiveComponentSize()
+            .toggleable(checked, remember { MutableInteractionSource() }, null, role = Role.Checkbox, onValueChange = onChange)).size(24.dp),
+    ) { RoundTick(checked) }
+}
+
+/** The mark of one choice in a list; the row itself is what's tapped. */
+@Composable
+internal fun VaultRadio(selected: Boolean) {
+    if (isModern) RoundTick(selected) else androidx.compose.material3.RadioButton(selected, null)
+}
+
+@Composable
+private fun RoundTick(on: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val p by animateFloatAsState(if (on) 1f else 0f, Motion.quick(), label = "tick")
+    Canvas(Modifier.size(24.dp)) {
+        val r = size.minDimension / 2
+        drawCircle(cs.onSurfaceVariant, r - 1.dp.toPx(), alpha = .6f * (1f - p).coerceIn(0f, 1f), style = Stroke(1.6.dp.toPx()))
+        drawCircle(cs.primary, r * (.6f + .4f * p), alpha = p.coerceIn(0f, 1f))
+        val t = Path().apply { moveTo(r * .58f, r * 1.04f); lineTo(r * .9f, r * 1.34f); lineTo(r * 1.45f, r * .72f) }
+        drawPath(t, cs.onPrimary, alpha = p.coerceIn(0f, 1f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }

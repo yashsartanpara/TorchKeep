@@ -28,6 +28,8 @@ import com.captaintorch.vault.data.CardDesigns
 import com.captaintorch.vault.data.CreditCard
 import com.captaintorch.vault.data.Network
 import com.captaintorch.vault.ui.SecureClipboard
+import com.captaintorch.vault.ui.modernLook
+import com.captaintorch.vault.ui.notificationTint
 
 /**
  * "Pay" with one card: a private notification with Number / Expiry / CVV copy buttons, so card
@@ -72,12 +74,12 @@ object PaySession {
         ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Starts (or replaces) the session for [card]. Returns false if notifications are off. */
-    fun start(c: Context, card: CreditCard): Boolean {
+    fun start(c: Context, card: CreditCard, numberCopied: Boolean = false): Boolean {
         val app = c.applicationContext
         if (!hasPermission(app) || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
         val design = CardDesigns.forCard(card.bank, card.name)
-        val (c1, c2) = design?.let { it.c1.toInt() to it.c2.toInt() } ?: networkColors(card.network)
-        copied = null
+        val (c1, c2) = design?.let { it.c1.toInt() to it.c2.toInt() } ?: (if (card.network == Network.UNKNOWN && modernLook(app)) 0xFF505050.toInt() to 0xFF101010.toInt() else networkColors(card.network))
+        copied = if (numberCopied) "Number" else null
         fields?.wipe()
         fields = Fields(
             title = card.title.ifBlank { "Card" }, last4 = card.last4,
@@ -107,8 +109,10 @@ object PaySession {
     private fun miniCard(c: Context, f: Fields): Bitmap {
         val d = c.resources.displayMetrics.density
         val w = (46 * d).toInt(); val h = (29 * d).toInt()
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val k = if (modernLook(c)) 1.25f else 1f // 2.0 shows it larger
+        val bmp = Bitmap.createBitmap((w * k).toInt(), (h * k).toInt(), Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
+        cv.scale(k, k)
         val r = 4.5f * d
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), f.c1, f.c2, Shader.TileMode.CLAMP)
@@ -182,21 +186,27 @@ object PaySession {
             })
         }
         val leftMs = (endsAt - System.currentTimeMillis()).coerceIn(0L, SESSION_MS)
+        val modern = modernLook(c)
         // Minimal body: mini card, name, •••• last4, and a countdown the system ticks by itself.
-        val body = RemoteViews(c.packageName, R.layout.notif_pay).apply {
+        val body = RemoteViews(c.packageName, if (modern) R.layout.notif_modern else R.layout.notif_pay).apply {
             setImageViewBitmap(R.id.pay_card, miniCard(c, f))
             setTextViewText(R.id.pay_title, f.title)
-            setTextViewText(R.id.pay_sub, "••••  ${f.last4}   ·   " + (copied?.let { "✓ $it copied" } ?: "tap to copy"))
+            setTextViewText(R.id.pay_sub, "••••  ${f.last4}   ·   " + (copied?.let { if (modern) "✓ $it" else "✓ $it copied" } ?: if (modern) "Tap to copy" else "tap to copy"))
             setChronometer(R.id.pay_timer, SystemClock.elapsedRealtime() + leftMs, null, true)
             setChronometerCountDown(R.id.pay_timer, true)
         }
+        // Folded, 2.0 gives the timer's room to the text; opened, it comes back beside the copy buttons
+        val folded = if (modern) RemoteViews(body).apply {
+            setViewVisibility(R.id.pay_timer, android.view.View.GONE)
+            copied?.let { setTextViewText(R.id.pay_sub, "••••  ${f.last4}   ·   " + "✓ $it copied") }
+        } else body
         val b = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xFFEA580C.toInt())
+            .setColor(notificationTint(modern))
             .setContentTitle(f.title)
-            .setContentText("••••  ${f.last4}  ·  tap to copy")
+            .setContentText("••••  ${f.last4}  ·  ${copied?.takeIf { modern }?.let { "$it copied" } ?: "tap to copy"}")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(body)
+            .setCustomContentView(folded)
             .setCustomBigContentView(body)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

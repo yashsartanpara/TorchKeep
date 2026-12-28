@@ -41,16 +41,12 @@
         tools:targetApi="31">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".VaultActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:excludeFromRecents="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Share an SMS / email with gift card codes straight into the app -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -58,6 +54,30 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Launcher icons, one on at a time (LauncherIcon). Classic keeps the original activity's name,
+             so icons people already placed on their home screen survive the update. -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".VaultActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".GlassLauncher"
+            android:targetActivity=".VaultActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_glass"
+            android:roundIcon="@mipmap/ic_launcher_glass">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <receiver android:name=".reminder.ReminderReceiver" android:exported="false" />
         <!-- Copy buttons of the "Pay" notification (PaySession) -->

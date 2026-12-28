@@ -18,6 +18,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,51 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
         }
     }
 
+    var modern by mutableStateOf(prefs.getBoolean("modern_ui", false))
+        private set
+    fun switchExperience(value: Boolean) {
+        modern = value
+        prefs.edit().putBoolean("modern_ui", value).putBoolean("invite_seen", true).apply()
+    }
+    /** The offer to try 2.0 is made once, and never to someone who has already switched either way. */
+    val inviteDue get() = !modern && !prefs.contains("modern_ui") && !prefs.getBoolean("invite_seen", false)
+    fun inviteShown() = prefs.edit().putBoolean("invite_seen", true).apply()
+    var glassTheme by mutableStateOf(read("glass_theme", ThemeChoice.SYSTEM))
+        private set
+    var swipeHintSeen by mutableStateOf(prefs.getBoolean("swipe_hint_seen", false))
+        private set
+    fun dismissSwipeHint() {
+        if (swipeHintSeen) return
+        swipeHintSeen = true
+        prefs.edit().putBoolean("swipe_hint_seen", true).apply()
+    }
+    private var swipes by mutableStateOf(prefs.getInt("swipes", 0))
+    /** The user has opened swipe actions often enough not to need the three-dot button. */
+    val swipeLearned get() = swipes >= 3
+    fun countSwipe() {
+        if (swipeLearned) return
+        swipes++
+        prefs.edit().putInt("swipes", swipes).apply()
+    }
+    var glassView by mutableStateOf(read("glass_view", CardView.CARDS))
+        private set
+    fun pickGlassView(value: CardView) { glassView = value; save("glass_view", value) }
+    var glassSort by mutableStateOf(read("glass_sort", CardSort.BANK))
+        private set
+    fun pickGlassSort(value: CardSort) { glassSort = value; save("glass_sort", value) }
+    var glassGiftSort by mutableStateOf(read("glass_gift_sort", GiftSort.BRAND))
+        private set
+    fun pickGlassGiftSort(value: GiftSort) { glassGiftSort = value; save("glass_gift_sort", value) }
+    var glassGiftView by mutableStateOf(read("glass_gift_view",
+        if (prefs.getBoolean("glass_gift_compact", false)) CardView.COMPACT else CardView.CARDS))
+        private set
+    fun pickGlassGiftView(value: CardView) { glassGiftView = value; save("glass_gift_view", value) }
+    var glassSize by mutableStateOf(read("glass_size", TextSize.NORMAL))
+        private set
+    fun setGlassMode(value: ThemeChoice) { glassTheme = value; save("glass_theme", value) }
+    fun setGlassScale(value: TextSize) { glassSize = value; save("glass_size", value) }
+    val activeScale get() = if (modern) glassSize.scale else size.scale
+
     var theme by mutableStateOf(read("theme", ThemeChoice.SYSTEM))
         private set
     /** Used while [theme] is SYSTEM, and by the quick light/dark button. */
@@ -110,6 +156,8 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
         private set
     var size by mutableStateOf(read("text_size", TextSize.NORMAL))
         private set
+
+    fun glassDark(systemDark: Boolean) = if (glassTheme == ThemeChoice.SYSTEM) systemDark else glassTheme.dark
 
     fun resolved(systemDark: Boolean): ThemeChoice =
         if (theme == ThemeChoice.SYSTEM) (if (systemDark) dark else light) else theme
@@ -126,8 +174,16 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
     fun pickSize(s: TextSize) { size = s; save("text_size", s) }
 
     /** Quick button: jumps between the light and dark theme picked last. */
+    fun toggleActive(systemDark: Boolean) = if (modern) {
+        setGlassMode(if (glassDark(systemDark)) ThemeChoice.LIGHT else ThemeChoice.DARK)
+    } else toggle(systemDark)
+
     fun toggle(systemDark: Boolean) = pickTheme(if (resolved(systemDark).dark) light else dark)
 }
+
+/** For places with no Compose theme, such as notifications. */
+internal fun modernLook(c: Context) = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("modern_ui", false)
+internal fun notificationTint(modern: Boolean) = if (modern) 0xFF48484A.toInt() else 0xFFEA580C.toInt()
 
 val LocalAppearance = staticCompositionLocalOf<Appearance> { error("no appearance") }
 
@@ -164,6 +220,18 @@ object Palettes {
     private fun white(a: Float) = Color.White.copy(alpha = a)
     private fun warm(a: Float) = Color(0xFF463414).copy(alpha = a)
 
+    val Silver = Palette(
+        ThemeChoice.LIGHT, Color(0xFFF4F4F4), Color(0xCCFFFFFF), Color.White, Color(0xBFFFFFFF), Color.White,
+        black(.065f), black(.13f), Color(0xFF101010), Color(0xFF515151), black(.10f),
+        Color(0xFF232323), Color(0xFFE3E3E3), Color(0xFF353535), Color(0xFF141414),
+        Color(0xFF282828), Color.White, Color.White,
+    )
+    val Graphite = Palette(
+        ThemeChoice.DARK, Color(0xFF070707), Color(0xCA252525), Color(0xFF292929), Color(0xBF303030), Color(0xFF404040),
+        white(.10f), white(.20f), Color(0xFFFAFAFA), Color(0xFFC2C2C2), white(.14f),
+        Color(0xFFF5F5F5), Color(0xFF383838), Color(0xFFE4E4E4), Color(0xFFF2F2F2),
+        Color(0xFF303030), Color.White, Color.White,
+    )
     private val Light = Palette(
         ThemeChoice.LIGHT, Color.White, Color(0xFFF5F5F7), Color.White, Color(0xFFF0F0F3), Color(0xFFE6E6EA),
         black(0.05f), black(0.095f), Color(0xFF17171A), Color(0xFF63636B), black(0.08f),
@@ -233,11 +301,28 @@ val LocalVaultExtras = staticCompositionLocalOf<VaultExtras> { error("no theme")
 // ── Type: 400 for text, 500 for labels, 600 for titles; never heavier ─────────
 
 @OptIn(ExperimentalTextApi::class)
-private fun variable(res: Int) = FontFamily(
-    listOf(400, 500, 600).map { w ->
+private fun variable(res: Int, weights: List<Int> = listOf(400, 500, 600)) = FontFamily(
+    weights.map { w ->
         Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
     },
 )
+
+private val Manrope = variable(R.font.manrope, listOf(400, 500, 600, 700, 800))
+private fun modernType(scale: Float): Typography {
+    fun style(size: Int, line: Int, weight: Int, tracking: Float = 0f) = TextStyle(
+        fontFamily = Manrope, fontWeight = FontWeight(weight), fontSize = (size * scale).sp,
+        lineHeight = (line * scale).sp, letterSpacing = tracking.em, fontFeatureSettings = "tnum",
+    )
+    return Typography(
+        displayLarge = style(48, 56, 800, -.045f), displayMedium = style(40, 48, 800, -.04f),
+        displaySmall = style(34, 42, 800, -.04f), headlineLarge = style(31, 39, 800, -.035f),
+        headlineMedium = style(27, 34, 800, -.03f), headlineSmall = style(23, 30, 800, -.03f),
+        titleLarge = style(20, 27, 800, -.025f), titleMedium = style(17, 24, 700, -.015f),
+        titleSmall = style(15, 21, 700), bodyLarge = style(16, 24, 500), bodyMedium = style(14, 21, 500),
+        bodySmall = style(13, 19, 500), labelLarge = style(14, 20, 700), labelMedium = style(12, 17, 700),
+        labelSmall = style(11, 16, 700),
+    )
+}
 
 private val Jakarta = variable(R.font.plus_jakarta_sans)
 private val Inter = variable(R.font.inter)
@@ -279,7 +364,10 @@ object Motion {
 
 @Composable
 fun VaultTheme(appearance: Appearance, content: @Composable () -> Unit) {
-    val palette = Palettes.of(appearance.resolved(isSystemInDarkTheme()))
+    val modern = appearance.modern
+    val palette = if (modern) {
+        if (appearance.glassDark(isSystemInDarkTheme())) Palettes.Graphite else Palettes.Silver
+    } else Palettes.of(appearance.resolved(isSystemInDarkTheme()))
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -291,15 +379,31 @@ fun VaultTheme(appearance: Appearance, content: @Composable () -> Unit) {
             }
         }
     }
-    val colors = remember(palette, appearance.accent) { scheme(palette, appearance.accent) }
-    val type = remember(appearance.font, appearance.size) { typography(appearance.font.family(), appearance.size.scale) }
+    // Android draws the launch screen before the app runs: tell it which look was picked here.
+    val splash = when {
+        !modern -> 0 // Classic keeps its own
+        appearance.glassTheme == ThemeChoice.SYSTEM -> R.style.Theme_TorchKeep_Splash
+        appearance.glassTheme.dark -> R.style.Theme_TorchKeep_Splash_Dark
+        else -> R.style.Theme_TorchKeep_Splash_Light
+    }
+    if (android.os.Build.VERSION.SDK_INT >= 31) LaunchedEffect(splash) { (view.context as? Activity)?.splashScreen?.setSplashScreenTheme(splash) }
+    val colors = remember(palette, appearance.accent) { scheme(palette, if (modern) AccentChoice.DEFAULT else appearance.accent) }
+    val neutral = if (modern) colors.copy(
+        onPrimary = palette.bg, onSecondary = palette.bg, onTertiary = palette.bg,
+        onError = palette.bg, onErrorContainer = palette.text,
+        inverseSurface = palette.text, inverseOnSurface = palette.bg,
+    ) else colors
+    val type = if (modern) remember(appearance.glassSize) { modernType(appearance.activeScale) } else remember(appearance.font, appearance.size) { typography(appearance.font.family(), appearance.size.scale) }
     val extras = remember(palette) {
         VaultExtras(palette.fill, palette.fillStrong, palette.fieldFocus, palette.heroBg, palette.heroText, palette.heroWarn, palette.warn, palette.dark)
     }
     CompositionLocalProvider(LocalVaultExtras provides extras, LocalAppearance provides appearance) {
         MaterialTheme(
-            colorScheme = colors, typography = type,
-            shapes = Shapes(
+            colorScheme = neutral, typography = type,
+            shapes = if (modern) Shapes(
+                RoundedCornerShape(10.dp), RoundedCornerShape(16.dp), RoundedCornerShape(22.dp),
+                RoundedCornerShape(28.dp), RoundedCornerShape(32.dp),
+            ) else Shapes(
                 extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
                 large = RoundedCornerShape(16.dp), extraLarge = RoundedCornerShape(22.dp),
             ),

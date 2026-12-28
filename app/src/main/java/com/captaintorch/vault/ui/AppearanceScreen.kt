@@ -35,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,13 +57,13 @@ import kotlinx.coroutines.launch
 
 /** Theme, accent, font and text size. Every change is applied at once and spreads from the tapped control. */
 @Composable
-fun AppearanceScreen(onBack: () -> Unit) {
+fun AppearanceScreen(onBack: () -> Unit, onModern: () -> Unit) {
     val a = LocalAppearance.current
     val ripple = LocalThemeRipple.current
     val scope = rememberCoroutineScope()
     fun change(apply: () -> Unit) { scope.launch { ripple.change(apply) } }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Appearance") },
@@ -75,7 +74,14 @@ fun AppearanceScreen(onBack: () -> Unit) {
         Column(
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         ) {
-            Heading("Theme", top = 4.dp)
+            Heading("Experience", top = 4.dp)
+            Segmented(listOf(Segment(true, "TorchKeep 2.0"), Segment(false, "Classic")), a.modern,
+                { if (it != a.modern) { if (it) onModern() else change { a.switchExperience(false) } } }, Modifier.fillMaxWidth(), height = 48.dp)
+            if (a.modern) {
+                GlassPreferences(a, ::change)
+                return@Column
+            }
+            Heading("Theme")
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ThemeChoice.entries.chunked(4).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

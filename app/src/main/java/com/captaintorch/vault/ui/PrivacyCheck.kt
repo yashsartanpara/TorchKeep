@@ -27,12 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -168,6 +168,20 @@ object PrivacyCheck {
 @Composable
 fun PrivacyBanner(count: Int, onReview: () -> Unit, onHide: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    if (isModern) {
+        Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onClick = onReview) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Shield, null, Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (count == 1) "1 app to review" else "$count apps to review", style = MaterialTheme.typography.titleSmall)
+                    Text("Can see your notifications, screen or clipboard", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                IconButton(onClick = onHide) { Icon(Icons.Rounded.Close, "Hide for now", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
+            }
+        }
+        return
+    }
     Surface(
         onClick = onReview,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -197,7 +211,7 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onToast: (String) -> Unit) {
     val apps = remember(refresh, focused) { PrivacyCheck.scan(ctx) }
     val trusted = remember(refresh, focused) { PrivacyCheck.trusted(ctx) }
 
-    Scaffold(
+    VaultScaffold(
         topBar = {
             VaultTopBar(
                 title = { Text("Phone security check") },
@@ -255,8 +269,8 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onToast: (String) -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Warning on home screen", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (on) "Shows a red strip while an app on this list has access."
-                                else "Off. Open this check from the ⋮ menu any time.",
+                                if (on) if (isModern) "Shows a note on your cards screen while an app on this list has access." else "Shows a red strip while an app on this list has access."
+                                else if (isModern) "Off. You can open this check from Settings any time." else "Off. Open this check from the ⋮ menu any time.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
