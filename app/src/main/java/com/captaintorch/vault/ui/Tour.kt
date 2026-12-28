@@ -108,7 +108,7 @@ internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone
 private fun Finger(modifier: Modifier) =
     Box(modifier.size(34.dp).shadow(6.dp, CircleShape).background(Color.White.copy(.85f), CircleShape).border(1.dp, Color.Black.copy(.25f), CircleShape))
 
-/** The real swipe on a sample card. Its buttons do nothing. */
+/** The real swipe on a sample card. Its buttons do nothing. Three a side: a fourth is cut off in the narrow dialog on small phones. */
 @Composable
 private fun SwipeDemo() {
     val card = remember { CreditCard(bank = "Your bank", name = "Sample card", number = "") }
@@ -137,16 +137,15 @@ private fun SwipeDemo() {
             "tour", "", compact = false, collapsed = false, dragging = false, hint = false, open = tray,
             onTray = { tried = true; tray = it }, onHint = { tried = true }, piled = true,
             actions = { modifier, progress, _, manage ->
-                TrayActions(modifier, if (manage) 3 else 4, progress, false) { action ->
+                TrayActions(modifier, 3, progress, false) { action ->
                     if (manage) {
                         action(0, "Pin", Icons.Rounded.PushPin) { }
                         action(1, "Edit", Icons.Rounded.Edit) { }
                         action(2, "Delete", Icons.Rounded.DeleteOutline) { }
                     } else {
                         action(0, "Number", Icons.Rounded.ContentCopy) { }
-                        action(1, "CVV", Icons.Rounded.Password) { }
-                        action(2, "Pay", Icons.Rounded.ShoppingCartCheckout) { }
-                        action(3, "Share", Icons.Rounded.Share) { }
+                        action(1, "Pay", Icons.Rounded.ShoppingCartCheckout) { }
+                        action(2, "Share", Icons.Rounded.Share) { }
                     }
                 }
             },
