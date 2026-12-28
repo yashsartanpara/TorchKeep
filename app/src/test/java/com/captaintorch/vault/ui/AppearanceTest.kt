@@ -19,7 +19,7 @@ class AppearanceTest {
     @Test fun switchingExperiencesKeepsIndependentSettings() {
         val prefs = FakePrefs("theme" to "BEIGE", "font" to "INTER", "text_size" to "LARGE")
         Appearance(prefs).apply {
-            assertTrue("Classic is the default", !modern)
+            assertTrue("Existing users stay on Classic", !modern)
             switchExperience(true)
             toggleActive(systemDark = false)
             setGlassScale(TextSize.SMALL)
@@ -43,15 +43,30 @@ class AppearanceTest {
         }
     }
 
+    @Test fun freshInstallStartsOnTheNewLook() {
+        val prefs = FakePrefs()
+        Appearance(prefs).apply { assertTrue(modern); assertTrue(tourDue); assertTrue(!inviteDue); tourDone() }
+        // The vault exists from now on: still 2.0, no invite, no second tour
+        Appearance(prefs, existingUser = true).apply { assertTrue(modern); assertTrue(!tourDue); assertTrue(!inviteDue); switchExperience(false) }
+        Appearance(prefs, existingUser = true).apply { assertTrue(!modern); assertTrue(!inviteDue) }
+    }
+
+    @Test fun updatingKeepsClassicAndInvites() {
+        // A vault but no settings, then settings but no vault (erased)
+        listOf(Appearance(FakePrefs(), existingUser = true), Appearance(FakePrefs("autolock" to "NOW"))).forEach {
+            assertTrue(!it.modern); assertTrue(it.inviteDue); assertTrue(!it.tourDue)
+        }
+    }
+
     @Test fun inviteToTheNewLookComesOnce() {
         val prefs = FakePrefs()
-        Appearance(prefs).apply { assertTrue(inviteDue); inviteShown(); assertTrue(!inviteDue) }
-        assertTrue(!Appearance(prefs).inviteDue) // after a restart
+        Appearance(prefs, existingUser = true).apply { assertTrue(inviteDue); inviteShown(); assertTrue(!inviteDue) }
+        assertTrue(!Appearance(prefs, existingUser = true).inviteDue) // after a restart
     }
 
     @Test fun peopleWhoAlreadySwitchedAreNotInvited() {
         val prefs = FakePrefs()
-        Appearance(prefs).apply { switchExperience(true); assertTrue(!inviteDue); switchExperience(false); assertTrue(!inviteDue) }
+        Appearance(prefs, existingUser = true).apply { switchExperience(true); assertTrue(!inviteDue); switchExperience(false); assertTrue(!inviteDue) }
         assertTrue(!Appearance(FakePrefs("modern_ui" to false)).inviteDue)
     }
 

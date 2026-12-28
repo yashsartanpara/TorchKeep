@@ -84,6 +84,15 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
 
     private fun save(key: String, value: Enum<*>) = prefs.edit().putString(key, value.name).apply()
 
+    /**
+     * First start of a fresh install: 2.0 is the look, with its tour. Anyone who has used TorchKeep before has a vault
+     * or a saved setting: they stay on Classic and are offered 2.0 instead. Saved, so it is decided only once.
+     * Must run before the themes below are saved.
+     */
+    init {
+        if (!existingUser && prefs.all.isEmpty()) prefs.edit().putBoolean("modern_ui", true).putBoolean(TOUR, true).apply()
+    }
+
     /** Versions before the theme picker stored only a light/dark switch: those users keep the pair of themes they know. */
     init {
         if (!prefs.contains("theme") && prefs.contains("dark")) {
@@ -107,7 +116,7 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
         prefs.edit().putBoolean("modern_ui", value).putBoolean("invite_seen", true).apply()
         if (value && !prefs.contains(TOUR)) { tourDue = true; prefs.edit().putBoolean(TOUR, true).apply() }
     }
-    /** The quick tour follows the first switch to 2.0. Saved as due until finished or skipped, so locking halfway doesn't lose it. */
+    /** The quick tour comes with the first look at 2.0. Saved as due until finished or skipped, so locking halfway doesn't lose it. */
     var tourDue by mutableStateOf(prefs.getBoolean(TOUR, false))
         private set
     fun tourDone() { tourDue = false; prefs.edit().putBoolean(TOUR, false).apply() }
