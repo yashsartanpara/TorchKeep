@@ -876,7 +876,7 @@ fun CreditListContent(
                                         if (side != null && under) bringOut(itemKey)
                                         tray = side?.let { OpenTray(c.id, it) }
                                     },
-                                    hint = active && order == 0 && !covered && !look.swipeHintSeen && !listState.isScrollInProgress &&
+                                    hint = active && !look.tourDue && order == 0 && !covered && !look.swipeHintSeen && !listState.isScrollInProgress &&
                                         tray == null && !options && !searching && newCardId == null,
                                     onHint = look::dismissSwipeHint,
                                     pin = { onTogglePin(c) }, edit = { onEdit(c.id) }, delete = { deleteId = c.id },

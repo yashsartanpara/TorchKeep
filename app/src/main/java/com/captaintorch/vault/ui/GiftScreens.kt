@@ -589,7 +589,7 @@ fun GiftListContent(
                         Column(Modifier.piled(pile, c.id).animateItem().enterIn(entrance, entranceOrder[c.id] ?: 0)
                             .padding(vertical = if (covered || compact) 3.dp else 6.dp)) {
                             SwipeFrame(c.id, c.cardNumber.takeLast(4), compact, covered, selecting,
-                                active && !look.swipeHintSeen && entranceOrder[c.id] == 1 && !covered && !searching && !options,
+                                active && !look.tourDue && !look.swipeHintSeen && entranceOrder[c.id] == 1 && !covered && !searching && !options,
                                 tray?.takeIf { it.id == c.id }?.tray,
                                 onTray = { side ->
                                     if (side != null && stacked) expanded = c.id

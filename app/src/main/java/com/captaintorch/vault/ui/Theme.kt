@@ -69,6 +69,8 @@ enum class FontChoice(val label: String) { JAKARTA("Plus Jakarta Sans"), INTER("
 
 enum class TextSize(val label: String, val scale: Float) { SMALL("Small", 0.93f), NORMAL("Default", 1f), LARGE("Large", 1.12f) }
 
+private const val TOUR = "tour_due"
+
 /** Look of the app. Only display preferences live here, never card data. */
 class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = false) {
     constructor(context: Context) : this(
@@ -103,7 +105,12 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
     fun switchExperience(value: Boolean) {
         modern = value
         prefs.edit().putBoolean("modern_ui", value).putBoolean("invite_seen", true).apply()
+        if (value && !prefs.contains(TOUR)) { tourDue = true; prefs.edit().putBoolean(TOUR, true).apply() }
     }
+    /** The quick tour follows the first switch to 2.0. Saved as due until finished or skipped, so locking halfway doesn't lose it. */
+    var tourDue by mutableStateOf(prefs.getBoolean(TOUR, false))
+        private set
+    fun tourDone() { tourDue = false; prefs.edit().putBoolean(TOUR, false).apply() }
     /** The offer to try 2.0 is made once, and never to someone who has already switched either way. */
     val inviteDue get() = !modern && !prefs.contains("modern_ui") && !prefs.getBoolean("invite_seen", false)
     fun inviteShown() = prefs.edit().putBoolean("invite_seen", true).apply()

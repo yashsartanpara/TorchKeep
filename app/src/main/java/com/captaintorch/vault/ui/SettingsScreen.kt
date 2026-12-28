@@ -30,7 +30,7 @@ internal class HomeCommands {
 internal fun SettingsScreen(
     commands: HomeCommands, autoLock: String, issues: Int, onBack: () -> Unit,
     onAppearance: () -> Unit, onSecurity: () -> Unit, onPrivacyCheck: () -> Unit,
-    onReport: () -> Unit, onDebugLogs: () -> Unit, onSupport: () -> Unit, onClassic: () -> Unit,
+    onReport: () -> Unit, onDebugLogs: () -> Unit, onSupport: () -> Unit, onClassic: () -> Unit, onTour: () -> Unit,
 ) {
     val look = LocalAppearance.current
     val ripple = LocalThemeRipple.current
@@ -63,6 +63,8 @@ internal fun SettingsScreen(
                 Item(Icons.Rounded.Restore, "Import backup", "Cards you already have are skipped") { commands.import() }
             }
             Group("Help") {
+                Item(Icons.Rounded.Swipe, "Quick tour", "Swipes and views", onTour)
+                RowDivider()
                 Item(Icons.Rounded.BugReport, "Report a bug", null, onReport)
                 RowDivider()
                 Item(Icons.Rounded.Description, "Debug logs", null, onDebugLogs)

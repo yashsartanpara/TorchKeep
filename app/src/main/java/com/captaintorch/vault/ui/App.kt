@@ -124,6 +124,7 @@ import com.captaintorch.vault.security.NumberKeys
 import com.captaintorch.vault.security.rememberReauth
 import com.captaintorch.vault.security.BackupCrypto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -212,6 +213,11 @@ fun VaultApp(
     val ignition = LocalIgnition.current
     val appearance = LocalAppearance.current
     SideEffect { LauncherIcon.hold = stack.size > 1 }
+    var tour by remember { mutableStateOf(false) }
+    val tourReady = active && modern && appearance.tourDue && ignition.apply == null && stack.size == 1 && sharedText == null && !capture && !giftCapture
+    LaunchedEffect(tourReady) {
+        if (tourReady) { delay(700); tour = true } // the new home screen is seen first
+    }
     fun goModern() = ignition.start { appearance.switchExperience(true); home() }
     val focus = LocalFocusManager.current
     LaunchedEffect(stack.size) { focus.clearFocus() }
@@ -414,6 +420,7 @@ fun VaultApp(
                             onSupport = { push(Screen.Support) },
                             onReport = { if (openBugReport(ctx)) onExternalLaunch() else toast("No email app found. Write to $SUPPORT_EMAIL") },
                             onClassic = { scope.launch { ripple.change { look.switchExperience(false); home() } } },
+                            onTour = { home(); tour = true },
                         )
                     }
                 }
@@ -421,6 +428,14 @@ fun VaultApp(
             }
 
             if (!modern) ExperienceInvite(active && stack.size == 1 && sharedText == null, ::goModern)
+            if (modern) {
+                fun end() { tour = false; appearance.tourDone() }
+                QuickTour(
+                    tour && active, empty = data.creditCards.isEmpty() && data.giftCards.isEmpty(),
+                    onSkip = { end(); toast("The tour is in Settings if you want it later") },
+                    onDone = ::end, onAdd = { end(); tab = Tab.CREDIT; capture = true },
+                )
+            }
             if (active && stack.size == 1) {
                 if (capture) CaptureSheet({ capture = false }) { method ->
                     capture = false
