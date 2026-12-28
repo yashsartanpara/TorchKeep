@@ -137,7 +137,7 @@ internal fun TapCardDialog(open: Boolean, onDismiss: () -> Unit, onOpenSettings:
         hero = { TapScene(ready, if (card != null) Tap.DONE else if (reading) Tap.READING else Tap.WAITING, failures) },
         buttons = {
             SoftButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (ready) "Cancel" else "Close") }
-            if (availability == Availability.OFF) PrimaryButton(onClick = onOpenSettings, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) { Text("Open settings", maxLines = 1) }
+            if (availability == Availability.OFF) PrimaryButton(onClick = onOpenSettings, modifier = Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Open settings") }
         },
     ) {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant

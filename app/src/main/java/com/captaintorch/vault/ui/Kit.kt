@@ -1,5 +1,7 @@
 package com.captaintorch.vault.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -196,6 +198,16 @@ fun PrimaryButton(
         elevation = null, contentPadding = contentPadding, interactionSource = source, content = content,
     )
 }
+
+/** Padding for buttons that share a row, so their labels keep the width. */
+internal val SideBySide = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+
+/** Label of a button that shares a row: shrinks on narrow screens or with large text, where a word used to vanish. */
+@Composable
+internal fun ButtonLabel(text: String) = Text(
+    text, maxLines = 1, softWrap = false,
+    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = LocalTextStyle.current.fontSize, stepSize = .5.sp),
+)
 
 /** Secondary action: neutral fill. */
 @Composable

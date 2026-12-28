@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1222,8 +1223,8 @@ fun GiftDetailScreen(
             Spacer(Modifier.height(12.dp))
             if (canSpend) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryButton(onClick = { recordUse = true }, modifier = Modifier.weight(1f)) { Text("Record a spend") }
-                    SoftButton(onClick = onToggleUsed, modifier = Modifier.weight(1f).height(48.dp)) { Text("Mark as used") }
+                    PrimaryButton(onClick = { recordUse = true }, modifier = Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Record a spend") }
+                    SoftButton(onClick = onToggleUsed, modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Mark as used") }
                 }
             } else if (card.used) {
                 SoftButton(onClick = onToggleUsed, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Mark as not used") }

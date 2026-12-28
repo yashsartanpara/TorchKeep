@@ -152,8 +152,8 @@ internal fun NotificationAsk(open: Boolean, gift: Boolean, art: Brush, fields: L
     VaultDialog(
         open, onDismiss, if (gift) "Redeem without switching back" else "Pay without switching back",
         buttons = {
-            SoftButton({ asked(); onCopyOnly() }, Modifier.weight(1f).height(48.dp)) { Text(if (gift) "Just copy code" else "Just copy", maxLines = 1) }
-            PrimaryButton({ asked(); onAllow() }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) { Text("Continue", maxLines = 1) }
+            SoftButton({ asked(); onCopyOnly() }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel(if (gift) "Just copy code" else "Just copy") }
+            PrimaryButton({ asked(); onAllow() }, Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Continue") }
         },
     ) {
         val cs = MaterialTheme.colorScheme

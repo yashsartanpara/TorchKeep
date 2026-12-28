@@ -181,9 +181,12 @@ internal fun GlassDock(tab: Tab, onTab: (Tab) -> Unit, onAdd: (() -> Unit)?) {
                                 rotationZ = (if (bank) -8f else 8f) * lift
                                 val s = 1f + .13f * lift; scaleX = s; scaleY = s
                             }, tint)
-                        Text(if (bank) "Bank cards" else "Gift cards", Modifier.graphicsLayer {
-                            translationX = lensPull((left.value + right.value) / 2f - place) * 6.dp.toPx()
-                        }, style = MaterialTheme.typography.labelMedium, color = tint)
+                        // The dock has a fixed height, so very large text stops here.
+                        CapTextScale(1.25f) {
+                            Text(if (bank) "Bank cards" else "Gift cards", Modifier.graphicsLayer {
+                                translationX = lensPull((left.value + right.value) / 2f - place) * 6.dp.toPx()
+                            }, style = MaterialTheme.typography.labelMedium, color = tint)
+                        }
                     }
                 }
             }

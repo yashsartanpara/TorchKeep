@@ -61,8 +61,8 @@ internal fun ExperienceInvite(ready: Boolean, onSwitch: () -> Unit) {
         buttons = {
             if (skipped) PrimaryButton({ open = false }, Modifier.weight(1f)) { Text("Got it") }
             else {
-                SoftButton(skip, Modifier.weight(1f).height(48.dp)) { Text("Not now", maxLines = 1) }
-                PrimaryButton({ open = false; onSwitch() }, Modifier.weight(1f)) { Text("Yes, switch", maxLines = 1) }
+                SoftButton(skip, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = SideBySide) { ButtonLabel("Not now") }
+                PrimaryButton({ open = false; onSwitch() }, Modifier.weight(1f), contentPadding = SideBySide) { ButtonLabel("Yes, switch") }
             }
         },
     ) {
