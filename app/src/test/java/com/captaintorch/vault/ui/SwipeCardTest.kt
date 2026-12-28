@@ -21,4 +21,10 @@ class SwipeCardTest {
             assertEquals(Tray.MANAGE, trayAt(distance))
         }
     }
+
+    @Test fun dragScrollKeepsOneSpeedAtAnyRefreshRate() {
+        fun second(hz: Int) = (1..hz).sumOf { frameShare(1_000_000_000L / hz).toDouble() }
+        for (hz in listOf(60, 90, 120)) assertEquals(60.0, second(hz), .01)
+        assertEquals(2f, frameShare(500_000_000L))
+    }
 }

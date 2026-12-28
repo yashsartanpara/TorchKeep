@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.captaintorch.vault.data.CreditCard
@@ -60,7 +61,7 @@ internal fun SwipeCard(
 internal fun SwipeFrame(
     id: String, ending: String, compact: Boolean, collapsed: Boolean, dragging: Boolean, hint: Boolean,
     open: Tray?, onTray: (Tray?) -> Unit, onHint: () -> Unit,
-    actions: @Composable (Modifier, Float, Boolean, Boolean) -> Unit,
+    actions: @Composable (Modifier, () -> Float, Boolean, Boolean) -> Unit,
     /** Only its band shows in the pile, where the menu would sit on the card's details. */
     piled: Boolean = false,
     content: @Composable () -> Unit,
@@ -72,13 +73,26 @@ internal fun SwipeFrame(
     val flight = LocalCardFlight.current
     val away by remember(id) { derivedStateOf { flight.id == id } }
     val dotsAlpha = animateFloatAsState(if (away) 0f else 1f, if (away) snap() else Motion.std(180), label = "Dots")
-    var drag by remember { mutableStateOf<Float?>(null) }
+    // Where the card is, -1..1. Read only while placing and drawing: a swipe moves layers and rebuilds nothing.
+    val travel = remember { mutableFloatStateOf(open?.direction ?: 0f) }
+    val speed = remember { floatArrayOf(0f) }
+    var held by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val demo = remember { Animatable(0f) }
     val target = open?.direction ?: 0f
-    val travel by animateFloatAsState(drag ?: target, if (drag == null) spring(.76f, 460f) else snap(), label = "Card slide")
-    val position = (travel + demo.value).coerceIn(-1.06f, 1.06f)
-    val progress = abs(position).coerceAtMost(1f)
+    LaunchedEffect(target, held) {
+        if (!held) animate(travel.floatValue, target, speed[0], spring(.76f, 460f)) { value, velocity ->
+            travel.floatValue = value
+            speed[0] = velocity
+        }
+    }
+    val position = remember { { (travel.floatValue + demo.value).coerceIn(-1.06f, 1.06f) } }
+    val progress = remember { { abs(position()).coerceAtMost(1f) } }
+    val aside by remember { derivedStateOf { progress() > 0f } }
+    val nearRest by remember { derivedStateOf { progress() < .25f } }
+    val trayShown by remember { derivedStateOf { progress() > .015f } }
+    val toRight by remember { derivedStateOf { position() > 0f } }
+    val ready by remember(target) { derivedStateOf { progress() > .75f && position() * target > 0f } }
     val gap = if (compact) .14f else .17f
     val currentTarget by rememberUpdatedState(target)
     val change by rememberUpdatedState(onTray)
@@ -86,9 +100,9 @@ internal fun SwipeFrame(
     val source = rememberLayerBackdrop()
     val wallpaper = LocalGlassSource.current
     val backdrop = if (wallpaper != null) rememberCombinedBackdrop(wallpaper, source) else source
-    LaunchedEffect(hint, dragging, menu, open, drag != null) {
+    LaunchedEffect(hint, dragging, menu, open, held) {
         demo.snapTo(0f)
-        if (hint && !dragging && !menu && open == null && drag == null) {
+        if (hint && !dragging && !menu && open == null && !held) {
             delay(950)
             demo.animateTo(-.68f, tween(360, easing = Motion.out))
             delay(500)
@@ -103,36 +117,38 @@ internal fun SwipeFrame(
             onDragStart = {
                 finishHint()
                 previous = trayAt(currentTarget)
-                drag = currentTarget
+                speed[0] = 0f
+                held = true
             },
             onHorizontalDrag = { pointer, dx ->
                 pointer.consume()
-                val next = ((drag ?: 0f) + dx / (size.width * .20f)).coerceIn(-1f, 1f)
-                drag = next
+                val next = (travel.floatValue + dx / (size.width * .20f)).coerceIn(-1f, 1f)
+                travel.floatValue = next
                 val side = trayAt(next)
                 if (previous != side && side != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 previous = side
             },
-            onDragCancel = { drag = null },
+            onDragCancel = { held = false },
             onDragEnd = {
                 // Gestures only expose buttons. Even a full swipe never triggers a card operation.
-                val side = trayAt(drag ?: 0f)
+                val side = trayAt(travel.floatValue)
                 if (side != null) look.countSwipe()
                 change(side)
-                drag = null
+                held = false
             },
         )
     }) {
         Column {
             // Only an open tray needs a picture of the card to bend.
-            Box(Modifier.fillMaxWidth().then(if (progress > 0f) Modifier.layerBackdrop(source) else Modifier).graphicsLayer {
-                translationX = position * size.width * gap
-                rotationZ = position * 2.2f
-                scaleX = 1f - .045f * progress
+            Box(Modifier.fillMaxWidth().then(if (aside) Modifier.layerBackdrop(source) else Modifier).graphicsLayer {
+                val at = position()
+                translationX = at * size.width * gap
+                rotationZ = at * 2.2f
+                scaleX = 1f - .045f * progress()
                 scaleY = scaleX
             }.flightOrigin(id)) {
                 content()
-                if ((dots && !piled || menu) && !dragging && open == null && progress < .25f) Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).graphicsLayer { alpha = dotsAlpha.value }) {
+                if ((dots && !piled || menu) && !dragging && open == null && nearRest) Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).graphicsLayer { alpha = dotsAlpha.value }) {
                     IconButton({
                         finishHint()
                         menu = true
@@ -150,12 +166,12 @@ internal fun SwipeFrame(
                     }
                 }
             }
-            if (compact) Spacer(Modifier.height(82.dp * progress))
+            if (compact) Spacer(Modifier.layout { _, _ -> layout(0, (82.dp * progress()).roundToPx()) {} })
         }
         if (open != null && !collapsed) {
-            Column(Modifier.align(if (position > 0f) Alignment.TopStart else Alignment.TopEnd)
+            Column(Modifier.align(if (toRight) Alignment.TopStart else Alignment.TopEnd)
                 .padding(top = if (compact) 5.dp else 6.dp)
-                .graphicsLayer { alpha = progress }.clickable { onTray(null) },
+                .graphicsLayer { alpha = progress() }.clickable { onTray(null) },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(48.dp).glass(), Alignment.Center) {
                     Icon(Icons.Rounded.Close, "Close actions", Modifier.size(20.dp))
@@ -166,17 +182,18 @@ internal fun SwipeFrame(
                 }
             }
         }
-        if (progress > .015f && !collapsed) {
-            val allow = open != null && drag == null && progress > .75f && position * target > 0f
+        if (trayShown && !collapsed) {
+            val allow = open != null && !held && ready
             val trayModifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp)
                 .fillMaxWidth().graphicsLayer {
-                    alpha = (progress * 1.6f).coerceAtMost(1f)
-                    translationY = (1f - progress) * 18.dp.toPx()
-                    scaleX = .88f + .12f * progress
+                    val p = progress()
+                    alpha = (p * 1.6f).coerceAtMost(1f)
+                    translationY = (1f - p) * 18.dp.toPx()
+                    scaleX = .88f + .12f * p
                     scaleY = scaleX
                 }.glass(RoundedCornerShape(22.dp), backdrop)
                 .background(MaterialTheme.colorScheme.background.copy(.25f), RoundedCornerShape(22.dp))
-            key(position > 0) { actions(trayModifier, progress, allow, position > 0) }
+            key(toRight) { actions(trayModifier, progress, allow, toRight) }
         }
     }
 }

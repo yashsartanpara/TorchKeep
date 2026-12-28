@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.outlined.Contactless
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.ripple
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.focus.FocusRequester
@@ -235,7 +236,8 @@ fun CardTile(
     modifier: Modifier = Modifier,
     height: Dp? = null,
     animateMarks: Boolean = false,
-    stackReveal: Float = 1f,
+    /** 0 = only the header band shows, 1 = the whole card. Read while placing and drawing, so opening out rebuilds nothing. */
+    stackReveal: () -> Float = { 1f },
     actionsInset: Boolean = false,
     /** Shine sweep progress 0..1 (read at draw time); anything else = no shine. */
     sheen: (() -> Float)? = null,
@@ -244,6 +246,10 @@ fun CardTile(
     val design = remember(card.bank, card.name) { CardDesigns.forCard(card.bank, card.name) }
     val face = networkGradient(card.network, isModern && animateMarks, design)
     val fg = if (design?.isLight == true) Color(0xFF1C1D21) else Color.White
+    val reveal by rememberUpdatedState(stackReveal)
+    val mostlyHidden by remember { derivedStateOf { reveal() < .5f } }
+    val whole by remember { derivedStateOf { reveal() >= 1f } }
+    val markPlace = remember { Alignment { size, space, direction -> BiasAlignment(1f, 2f * reveal() - 1f).align(size, space, direction) } }
     Box(
         modifier
             .fillMaxWidth()
@@ -275,7 +281,7 @@ fun CardTile(
         val number = if (isModern && animateMarks && card.number.isEmpty()) "••••  ••••  ••••  ••••" else if (revealNumber) Fmt.cardNumber(card.number) else "••••  ${card.last4}"
         val inset = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)
         val lightBank = design != null && CardDesign.luminance(design.c1) > 0.3
-        val lightNetwork = design != null && CardDesign.luminance(if (stackReveal < 0.5f) design.c1 else design.c2) > 0.25
+        val lightNetwork = design != null && CardDesign.luminance(if (mostlyHidden) design.c1 else design.c2) > 0.25
         CapTextScale(1.1f) { Column(inset) {
             Row(Modifier.heightIn(min = 28.dp).padding(end = if (actionsInset) 36.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 // An Amex card already shows the Amex mark bottom-right, so it doesn't repeat it here
@@ -295,10 +301,10 @@ fun CardTile(
                         Text(card.name, color = fg.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (stackReveal < 1f) {
+                if (!whole) {
                     Text(
                         "•• ${card.last4}", color = fg, style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1, modifier = Modifier.padding(start = 6.dp).graphicsLayer { alpha = 1f - stackReveal },
+                        maxLines = 1, modifier = Modifier.padding(start = 6.dp).graphicsLayer { alpha = 1f - reveal() },
                     )
                     if (card.network != Network.UNKNOWN) Spacer(Modifier.width(64.dp))
                 }
@@ -341,10 +347,10 @@ fun CardTile(
         // A collapsed wallet card exposes only its header. Follow the existing expansion spring.
         if (animateMarks || card.network != Network.UNKNOWN) {
             // Fade while crossing the expiry and number, keeping static cards layer-free.
-            val placement = if (stackReveal == 1f) inset else inset.graphicsLayer {
-                alpha = ((kotlin.math.abs(stackReveal - 0.5f) - 0.30f) * 5f).coerceIn(0f, 1f)
+            val placement = if (whole) inset else inset.graphicsLayer {
+                alpha = ((kotlin.math.abs(reveal() - 0.5f) - 0.30f) * 5f).coerceIn(0f, 1f)
             }
-            Box(placement.padding(end = if (actionsInset && stackReveal < .5f) 36.dp else 0.dp), contentAlignment = BiasAlignment(1f, 2f * stackReveal - 1f)) {
+            Box(placement.padding(end = if (actionsInset && mostlyHidden) 36.dp else 0.dp), contentAlignment = markPlace) {
                 NetworkMark(card.network, lightNetwork, animateMarks)
             }
         }
@@ -673,7 +679,7 @@ fun CreditListContent(
                 if (index >= 0) scope.launch { listState.animateScrollToItem(index, pile.restOffset(key)) }
             }
             PileBehind(pile, pileKeys, top = 4.dp) { i ->
-                CardTile(pileCards[i].second, modifier = Modifier.pileEdges(pile, pileKeys[i], 24.dp), height = tileHeight, stackReveal = 0f)
+                CardTile(pileCards[i].second, modifier = Modifier.pileEdges(pile, pileKeys[i], 24.dp), height = tileHeight, stackReveal = { 0f })
             }
             val startDragNow by rememberUpdatedState(::startDrag)
             val endDragNow by rememberUpdatedState(::endDrag)
@@ -823,10 +829,11 @@ fun CreditListContent(
                         // Stack view: the last card of a section always shows in full (nothing covers it).
                         val opened = c.id == expandedId
                         val under = modern && pile.isUnder(itemKey)
-                        val spread by animateFloatAsState(
+                        val spread = animateFloatAsState(
                             if (under) 0f else if (!stack || opened || c.id == lastId) 1f else 0f,
                             spring(dampingRatio = 0.8f, stiffness = 380f), label = "spread",
                         )
+                        val reveal = remember(spread) { { spread.value.coerceIn(0f, 1f) } }
                         val order = entranceOrder.getValue(c.id)
                         val itemMod = Modifier
                             .enterIn(entrance, order)
@@ -868,7 +875,7 @@ fun CreditListContent(
                             val covered = stack && !opened && c.id != lastId
                             val sizeMod = if (!stack) itemMod else itemMod.layout { m, constraints ->
                                 val pl = m.measure(constraints)
-                                val height = (peekPx + (pl.height - peekPx) * spread).roundToInt().coerceIn(0, pl.height)
+                                val height = (peekPx + (pl.height - peekPx) * spread.value).roundToInt().coerceIn(0, pl.height)
                                 layout(pl.width, height) { pl.place(0, 0) }
                             }
                             Column(sizeMod.fillMaxWidth()) {
@@ -888,7 +895,7 @@ fun CreditListContent(
                                 ) {
                                     if (compact) CompactCardRow(c, open) { onTogglePin(c) }
                                     else CardTile(
-                                        c, height = tileHeight, stackReveal = spread.coerceIn(0f, 1f), actionsInset = showCardDots() && !under,
+                                        c, height = tileHeight, stackReveal = reveal, actionsInset = showCardDots() && !under,
                                         modifier = Modifier.savedDestination(entering).pileEdges(pile, itemKey, 24.dp).pressable {
                                             if (tray == null && covered) expandedId = c.id
                                             else if (tray == null && under) bringOut(itemKey)
@@ -908,14 +915,14 @@ fun CreditListContent(
                         else if (stack) Box(
                             itemMod.fillMaxWidth().layout { m, k ->
                                 val pl = m.measure(k)
-                                val h = (peekPx + (pl.height - peekPx) * spread).roundToInt().coerceIn(0, pl.height)
+                                val h = (peekPx + (pl.height - peekPx) * spread.value).roundToInt().coerceIn(0, pl.height)
                                 layout(pl.width, h) { pl.place(0, 0) }
                             },
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             Column(Modifier.width(tileWidth)) {
                                 CardTile(
-                                    c, height = tileHeight, stackReveal = spread.coerceIn(0f, 1f),
+                                    c, height = tileHeight, stackReveal = reveal,
                                     modifier = Modifier.savedDestination(entering).pressable {
                                         if (reorder.draggingId != null) return@pressable
                                         if (opened || c.id == lastId) onOpen(c.id) else expandedId = c.id
@@ -2217,6 +2224,9 @@ private fun ordinal(n: Int): String = n.toString() + when {
     else -> "th"
 }
 
+/** How many 60ths of a second a frame took. A late frame catches up by two at most, so the list never leaps. */
+internal fun frameShare(nanos: Long): Float = (nanos * 60 / 1e9f).coerceIn(0f, 2f)
+
 /**
  * Hold-and-drag reordering for the credit card list. While a card is lifted, [order] holds every
  * card id in the new order; a card only moves within its own section (Pinned or the rest).
@@ -2246,8 +2256,12 @@ private class CardReorder(private val listState: LazyListState, private val scop
         draggingId = id
         autoScroll?.cancel()
         autoScroll = scope.launch {
+            // One step per screen frame, sized by the time that passed: even at any refresh rate.
+            var last = withFrameNanos { it }
             while (isActive && draggingId != null) {
-                val step = edgeScroll()
+                val now = withFrameNanos { it }
+                val step = edgeScroll() * frameShare(now - last)
+                last = now
                 if (step != 0f) {
                     // A move re-anchors the list (requestScrollToItem), which cancels a scroll in flight: skip that step.
                     val used = try { listState.scrollBy(step) } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2257,7 +2271,6 @@ private class CardReorder(private val listState: LazyListState, private val scop
                     offset += used
                     checkMove()
                 }
-                delay(16)
             }
         }
     }
@@ -2285,7 +2298,7 @@ private class CardReorder(private val listState: LazyListState, private val scop
 
     private fun info(id: String) = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == keyOf(id) }
 
-    /** Scroll speed when the lifted card is held near the top or bottom edge of the list. */
+    /** Scroll per 60th of a second when the lifted card is held near the top or bottom edge of the list. */
     private fun edgeScroll(): Float {
         val cur = info(draggingId ?: return 0f) ?: return 0f
         val li = listState.layoutInfo

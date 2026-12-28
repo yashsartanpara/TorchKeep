@@ -153,7 +153,7 @@ internal fun GiftFace(card: GiftCard, modifier: Modifier = Modifier, compact: Bo
 }
 
 @Composable
-internal fun GiftActions(modifier: Modifier, card: GiftCard, progress: Float, allow: Boolean, manage: Boolean,
+internal fun GiftActions(modifier: Modifier, card: GiftCard, progress: () -> Float, allow: Boolean, manage: Boolean,
                          redeem: () -> Unit, pin: () -> Unit, used: () -> Unit, edit: () -> Unit, delete: () -> Unit) {
     val context = LocalContext.current
     TrayActions(modifier, if (manage) 4 else 3, progress, allow) { action ->

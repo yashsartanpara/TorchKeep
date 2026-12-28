@@ -18,7 +18,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun CardActions(
-    modifier: Modifier, card: CreditCard, progress: Float, interactive: Boolean, manage: Boolean,
+    modifier: Modifier, card: CreditCard, progress: () -> Float, interactive: Boolean, manage: Boolean,
     share: () -> Unit, pay: () -> Unit, pin: () -> Unit, edit: () -> Unit, delete: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -39,11 +39,11 @@ internal fun CardActions(
     }
 }
 
-internal class TrayButtons(private val width: androidx.compose.ui.unit.Dp, private val progress: Float, private val interactive: Boolean) {
+internal class TrayButtons(private val width: androidx.compose.ui.unit.Dp, private val progress: () -> Float, private val interactive: Boolean) {
     @Composable
     operator fun invoke(index: Int, label: String, icon: ImageVector, enabled: Boolean = true, copy: Boolean = false, click: () -> Unit) {
-        val p = ((progress - .07f * index) / .7f).coerceIn(0f, 1f)
         Action(label, icon, Modifier.width(width).graphicsLayer {
+            val p = ((progress() - .07f * index) / .7f).coerceIn(0f, 1f)
             alpha = p
             translationY = (1f - p) * 15.dp.toPx()
             scaleX = .8f + p * .2f
@@ -53,7 +53,7 @@ internal class TrayButtons(private val width: androidx.compose.ui.unit.Dp, priva
 }
 
 @Composable
-internal fun TrayActions(modifier: Modifier, count: Int, progress: Float, interactive: Boolean, buttons: @Composable (TrayButtons) -> Unit) {
+internal fun TrayActions(modifier: Modifier, count: Int, progress: () -> Float, interactive: Boolean, buttons: @Composable (TrayButtons) -> Unit) {
     BoxWithConstraints(modifier) {
         val width = (maxWidth / count).coerceAtLeast(if (isTight()) 64.dp else 56.dp)
         // When every button fits, a swipe that starts on them belongs to the card, so it can close the tray.
