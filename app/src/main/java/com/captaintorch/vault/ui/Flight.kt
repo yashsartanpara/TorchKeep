@@ -23,8 +23,9 @@ import androidx.compose.ui.zIndex
 internal class CardFlight {
     /** Positions only, never card data. Read while drawing, so it needn't be observable. */
     internal val spots = HashMap<String, Rect>()
-    /** The small picture of the card on a compact row. The card flies to it and the row itself never leaves. */
-    internal val thumbs = HashMap<String, Rect>()
+    /** The small picture of the card on a compact row. The card flies to it and the row itself never leaves.
+     *  Observable: a row that has just moved (pinned from its details) is drawn before its picture is placed. */
+    internal val thumbs = mutableStateMapOf<String, Rect>()
     /** How far the open details page is from the list (0 on the list, 1 open), and its card's size. Read while drawing. */
     internal var progress: State<Float>? by mutableStateOf(null)
     internal var page = Size.Zero
@@ -44,8 +45,10 @@ internal val LocalPageReveal = compositionLocalOf<PageReveal?> { null }
 @Composable
 internal fun Modifier.flightOrigin(id: String): Modifier {
     val flight = LocalCardFlight.current
-    DisposableEffect(id) { onDispose { flight.spots.remove(id) } }
-    return onGloballyPositioned { flight.spots[id] = Rect(it.positionInRoot(), it.size.toSize()) }
+    // A moved row's old copy can go after the new one is placed: it only takes back its own place.
+    val own = remember(id) { arrayOfNulls<Rect>(1) }
+    DisposableEffect(id) { onDispose { if (flight.spots[id] === own[0]) flight.spots.remove(id) } }
+    return onGloballyPositioned { own[0] = Rect(it.positionInRoot(), it.size.toSize()).also { at -> flight.spots[id] = at } }
         .graphicsLayer {
             alpha = when {
                 flight.id != id || !flight.ready || id in flight.thumbs -> 1f
@@ -60,8 +63,10 @@ internal fun Modifier.flightOrigin(id: String): Modifier {
 @Composable
 internal fun Modifier.flightThumb(id: String): Modifier {
     val flight = LocalCardFlight.current
-    DisposableEffect(id) { onDispose { flight.thumbs.remove(id) } }
-    return onGloballyPositioned { flight.thumbs[id] = Rect(it.positionInRoot(), it.size.toSize()) }
+    // A moved row's old copy can go after the new one is placed: it only takes back its own place.
+    val own = remember(id) { arrayOfNulls<Rect>(1) }
+    DisposableEffect(id) { onDispose { if (flight.thumbs[id] === own[0]) flight.thumbs.remove(id) } }
+    return onGloballyPositioned { own[0] = Rect(it.positionInRoot(), it.size.toSize()).also { at -> flight.thumbs[id] = at } }
         .graphicsLayer { alpha = if (flight.id == id && flight.ready) landedAlpha(flight.progress?.value ?: 1f) else 1f }
 }
 
