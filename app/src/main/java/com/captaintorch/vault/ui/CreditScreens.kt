@@ -1269,7 +1269,7 @@ private fun CompactCardRow(card: CreditCard, onClick: () -> Unit, onTogglePin: (
     Panel(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(start = 12.dp, end = if (isModern) 52.dp else 12.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.width(56.dp).height(36.dp).clip(RoundedCornerShape(6.dp)).background(
+                (if (isModern) Modifier.flightThumb(card.id) else Modifier).width(56.dp).height(36.dp).clip(RoundedCornerShape(6.dp)).background(
                     CardDesigns.forCard(card.bank, card.name)?.let { Brush.linearGradient(listOf(Color(it.c1), Color(it.c2))) }
                         ?: networkGradient(card.network),
                 ),

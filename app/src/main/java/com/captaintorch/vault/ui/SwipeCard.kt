@@ -71,7 +71,7 @@ internal fun SwipeFrame(
     val dots = showCardDots()
     // The details page shows the card without them, so they fade in once it has landed.
     val flight = LocalCardFlight.current
-    val away by remember(id) { derivedStateOf { flight.id == id } }
+    val away by remember(id) { derivedStateOf { flight.id == id && id !in flight.thumbs } }
     val dotsAlpha = animateFloatAsState(if (away) 0f else 1f, if (away) snap() else Motion.std(180), label = "Dots")
     // Where the card is, -1..1. Read only while placing and drawing: a swipe moves layers and rebuilds nothing.
     val travel = remember { mutableFloatStateOf(open?.direction ?: 0f) }
