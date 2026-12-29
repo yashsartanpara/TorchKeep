@@ -173,6 +173,12 @@ First release of TorchKeep: an offline, encrypted vault for your credit cards an
 
 ## Release history
 
+2.0.1 (versionCode 39, ../TorchKeep-2.0.1-build39-play.aab), release name 2.0.1. Notes:
+<en-IN>
+• Fixed: in rare cases the vault could stop unlocking after the app restarted during the very first unlock
+• Gift cards sorted by brand: every brand has its own heading and stack
+</en-IN>
+
 **2.0.0** (versionCode 38, `../TorchKeep-2.0.0-build38-play.aab`; build 37 was signed but not used), release name `2.0.0`, notes:
 ```
 <en-IN>

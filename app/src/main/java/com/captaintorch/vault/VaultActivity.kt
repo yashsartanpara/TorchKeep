@@ -355,6 +355,12 @@ class VaultActivity : FragmentActivity() {
                 val wrapped = pendingWrapped
                 val dek = if (wrapped != null) {
                     cipher.doFinal(wrapped.data)
+                } else if (repo.readWrappedKey() != null) {
+                    // Another first-run unlock saved its key while this prompt was up. Saving ours would replace
+                    // the data key the vault may already be using: open the saved one instead.
+                    ErrorLog.record(this@VaultActivity, "Unlock: first-run key already saved, unlocking again")
+                    handler.post { startUnlock() }
+                    return
                 } else {
                     // First run: make the data key and store it wrapped by the hardware key
                     val fresh = DataCipher.newKey()
@@ -373,9 +379,15 @@ class VaultActivity : FragmentActivity() {
                     handler.postDelayed({ startMoveToV2() }, MOVE_PROMPT_DELAY_MS)
                 }
             } catch (e: Exception) {
-                ErrorLog.record(this@VaultActivity, "Unlock: decrypt vault", e)
+                ErrorLog.record(this@VaultActivity, "Unlock: decrypt vault (${pendingVersion} key, " +
+                    "${if (KeyManager.isStrongBox()) "StrongBox" else "TEE"})", e)
                 Session.close()
-                gate = Gate.Broken("Couldn't decrypt the vault (${e.javaClass.simpleName}).")
+                gate = Gate.Broken(
+                    if (e is javax.crypto.AEADBadTagException && pendingWrapped != null)
+                        "This phone's secure key no longer matches the saved vault, so TorchKeep can't open it. " +
+                            "If you have a TorchKeep backup, erase the vault and restore the backup."
+                    else "Couldn't decrypt the vault (${e.javaClass.simpleName}).",
+                )
             } finally {
                 pendingWrapped = null
             }

@@ -110,9 +110,21 @@ object KeyManager {
         }
     }
 
-    /** Encrypt-mode cipher on a brand-new v2 key (any half-made v2 key from an interrupted move is replaced). */
+    /**
+     * Encrypt-mode cipher on the v2 key, made only if there is none. An existing key is never replaced while it
+     * works: a second first-run unlock (the launcher reopening the app while the first prompt was still up)
+     * used to delete the key the first prompt had already wrapped with, leaving a key file nothing could open.
+     * A key that can't be used any more (screen lock reset) is replaced.
+     */
     fun wrapCipher(): Cipher {
-        runCatching { keyStore().deleteEntry(KekVersion.V2.alias) }
+        (keyStore().getKey(KekVersion.V2.alias, null) as? SecretKey)?.let { key ->
+            try {
+                return Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
+            } catch (e: java.security.GeneralSecurityException) {
+                // Invalidated or damaged: replaced below
+            }
+            runCatching { keyStore().deleteEntry(KekVersion.V2.alias) }
+        }
         val key = createKey(KekVersion.V2)
         return Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key) }
     }

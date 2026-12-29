@@ -567,7 +567,8 @@ fun GiftListContent(
             }
             groups.forEach { (title, list) ->
                 val isBrand = sort == GiftSort.BRAND && title != PINNED
-                val showHeader = title.isNotEmpty() && (!modern || list.size > 1)
+                // Sorted by brand, every brand gets its heading, even with one card, so brands never run together
+                val showHeader = title.isNotEmpty() && (!modern || list.size > 1 || isBrand)
                 val isCollapsed = showHeader && isBrand && title in collapsed
                 if (showHeader) item(key = "h-$title") {
                     val sum = list.filter { it in live }.sumOf { it.balance ?: 0.0 }
@@ -582,7 +583,7 @@ fun GiftListContent(
                             )
                         }
                         // Every card shown under this header (respects filter and search), one "CARD PIN" per line
-                        CopyButton("Copy all ${list.size}", modifier = Modifier.width(IntrinsicSize.Max)) {
+                        if (!modern || list.size > 1) CopyButton("Copy all ${list.size}", modifier = Modifier.width(IntrinsicSize.Max)) {
                             SecureClipboard.copy(ctx, list.joinToString("\n") { it.cardPinLine() }, "${list.size} ${title.ifBlank { "gift" }} card${if (list.size == 1) "" else "s"}")
                         }
                     }
@@ -591,7 +592,8 @@ fun GiftListContent(
                     val isSel = c.id in selected
                     val cs = MaterialTheme.colorScheme
                     if (modern) {
-                        val covered = stacked && expanded != c.id && c != groups.last().second.last() && !selecting
+                        // Each group is its own stack: its last card shows in full, as bank card sections do
+                        val covered = stacked && expanded != c.id && c != list.last() && !selecting
                         val under = pile.isUnder(c.id)
                         Column(Modifier.piled(pile, c.id).animateItem().enterIn(entrance, entranceOrder[c.id] ?: 0)
                             .padding(vertical = if (covered || compact) 3.dp else 6.dp)) {
