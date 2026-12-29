@@ -173,10 +173,35 @@ fun GiftCard.status(today: LocalDate = LocalDate.now()): GiftStatus = when {
     else -> GiftStatus.ACTIVE
 }
 
+/** A bank account kept to share for transfers: only what someone paying into it needs. */
+data class BankAccount(
+    val id: String = UUID.randomUUID().toString(),
+    val holder: String,
+    val number: String,
+    val ifsc: String,
+    /** For IMPS with the holder's mobile number; optional. */
+    val mmid: String = "",
+    /** The bank's customer ID (CIF) for net banking; optional. Kept out of Share and Copy all. */
+    val customerId: String = "",
+    val addedAt: Long = System.currentTimeMillis(),
+    val pinned: Boolean = false,
+) {
+    /** From the IFSC's first four letters; empty for a bank TorchKeep doesn't know. */
+    val bank: String get() = Ifsc.bank(ifsc).orEmpty()
+    val last4: String get() = number.takeLast(4)
+    val title: String get() = bank.ifEmpty { "Bank account" }
+    /** Same account: same number at the same bank, however it was typed. */
+    val key: String get() = Ifsc.clean(ifsc).take(4) + ":" + number.filter { it.isDigit() }
+}
+
+/** What an import added: bank cards, gift cards and bank accounts. */
+data class Merged(val data: VaultData, val cards: Int, val gifts: Int, val accounts: Int = 0)
+
 data class VaultData(
     val creditCards: List<CreditCard> = emptyList(),
     val giftCards: List<GiftCard> = emptyList(),
     val savedHolders: List<String> = emptyList(),
+    val bankAccounts: List<BankAccount> = emptyList(),
 ) {
     fun withSavedHolder(holder: String, save: Boolean): VaultData {
         val name = holder.trim()
@@ -189,7 +214,7 @@ data class VaultData(
      * Adds items from [other] whose card number is not already present. Returns merged data and counts added.
      * An added card whose id is taken (the same card before its number was edited) gets a new id.
      */
-    fun mergeFrom(other: VaultData): Triple<VaultData, Int, Int> {
+    fun mergeFrom(other: VaultData): Merged {
         val ccNums = creditCards.map { it.number }.toHashSet()
         val gcNums = giftCards.map { it.cardNumber.uppercase() }.toHashSet()
         val ccIds = creditCards.map { it.id }.toHashSet()
@@ -199,7 +224,14 @@ data class VaultData(
             .map { if (ccIds.add(it.id)) it else it.copy(id = freshId(ccIds)) }
         val newGc = other.giftCards.filter { gcNums.add(it.cardNumber.uppercase()) }
             .map { if (gcIds.add(it.id)) it else it.copy(id = freshId(gcIds)) }
-        return Triple(copy(creditCards = creditCards + newCc, giftCards = giftCards + newGc), newCc.size, newGc.size)
+        val acKeys = bankAccounts.map { it.key }.toHashSet()
+        val acIds = bankAccounts.map { it.id }.toHashSet()
+        val newAc = other.bankAccounts.filter { acKeys.add(it.key) }
+            .map { if (acIds.add(it.id)) it else it.copy(id = freshId(acIds)) }
+        return Merged(
+            copy(creditCards = creditCards + newCc, giftCards = giftCards + newGc, bankAccounts = bankAccounts + newAc),
+            newCc.size, newGc.size, newAc.size,
+        )
     }
 }
 
@@ -277,6 +309,18 @@ object VaultJson {
                 })
             }
         })
+        // Left out when empty, so a vault without accounts is written exactly as before
+        if (v.bankAccounts.isNotEmpty()) put("bankAccounts", JSONArray().apply {
+            v.bankAccounts.forEach { a ->
+                put(JSONObject().apply {
+                    put("id", a.id); put("holder", a.holder); put("number", a.number); put("ifsc", a.ifsc)
+                    if (a.mmid.isNotEmpty()) put("mmid", a.mmid)
+                    if (a.customerId.isNotEmpty()) put("customerId", a.customerId)
+                    put("addedAt", a.addedAt)
+                    if (a.pinned) put("pinned", true)
+                })
+            }
+        })
     }.toString()
 
     /** Opens the user's own vault as well as backups: a bad optional value is dropped, only a broken structure throws. */
@@ -285,7 +329,19 @@ object VaultJson {
         val cc = o.optJSONArray("creditCards") ?: JSONArray()
         val gc = o.optJSONArray("giftCards") ?: JSONArray()
         val holders = o.optJSONArray("savedHolders") ?: JSONArray()
+        val ac = o.optJSONArray("bankAccounts") ?: JSONArray()
         return VaultData(
+            bankAccounts = (0 until ac.length()).mapNotNull(ac::optJSONObject).mapNotNull { a ->
+                // An account without its number is no use to anyone: dropped rather than shown empty
+                val number = a.optString("number").filter { it.isDigit() }.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                BankAccount(
+                    id = a.optString("id").ifEmpty { UUID.randomUUID().toString() },
+                    holder = a.optString("holder"), number = number, ifsc = Ifsc.clean(a.optString("ifsc")),
+                    mmid = a.optString("mmid").filter { it.isDigit() },
+                    customerId = Ifsc.cleanCustomerId(a.optString("customerId")), addedAt = a.optLong("addedAt"),
+                    pinned = a.optBoolean("pinned"),
+                )
+            }.withUniqueIds({ it.id }, { a, id -> a.copy(id = id) }),
             savedHolders = (0 until holders.length()).map { holders.optString(it).trim() }
                 .filter { it.isNotBlank() }.distinctBy { it.lowercase() },
             creditCards = (0 until cc.length()).map { i ->

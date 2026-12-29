@@ -63,7 +63,7 @@ internal fun SettingsScreen(
                 Item(Icons.Rounded.Restore, "Import backup", "Cards you already have are skipped") { commands.import() }
             }
             Group("Help") {
-                Item(Icons.Rounded.Swipe, "Quick tour", "Swipe, sort and arrange", onTour)
+                Item(Icons.Rounded.Swipe, "Quick tour", "Swipe, sort, arrange and accounts", onTour)
                 RowDivider()
                 Item(Icons.Rounded.BugReport, "Report a bug", null, onReport)
                 RowDivider()

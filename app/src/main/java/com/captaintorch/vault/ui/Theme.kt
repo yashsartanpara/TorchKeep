@@ -69,6 +69,8 @@ enum class AccentChoice(val label: String, val light: Color, val dark: Color) {
 enum class FontChoice(val label: String) { INTER("Inter"), JAKARTA("Plus Jakarta Sans"), RUBIK("Rubik"), PHONE("Phone font") }
 
 enum class TextSize(val label: String, val scale: Float) { SMALL("Small", 0.93f), NORMAL("Default", 1f), LARGE("Large", 1.12f) }
+/** How much of what is behind the Glass look's controls shows through. Solid draws no live blur at all. */
+enum class GlassStrength(val label: String) { CLEAR("Clear"), FROSTED("Frosted"), SOLID("Solid") }
 
 private const val TOUR = "tour_due"
 
@@ -160,6 +162,9 @@ class Appearance(private val prefs: SharedPreferences, existingUser: Boolean = f
         private set
     fun setGlassMode(value: ThemeChoice) { glassTheme = value; save("glass_theme", value) }
     fun setGlassScale(value: TextSize) { glassSize = value; save("glass_size", value) }
+    var glassStrength by mutableStateOf(read("glass_strength", GlassStrength.FROSTED))
+        private set
+    fun pickGlassStrength(value: GlassStrength) { glassStrength = value; save("glass_strength", value) }
     val activeScale get() = if (modern) glassSize.scale else size.scale
 
     var theme by mutableStateOf(read("theme", ThemeChoice.SYSTEM))

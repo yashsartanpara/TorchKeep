@@ -99,6 +99,13 @@ class VaultRepository(context: Context) {
 
     fun deleteGift(id: String) = update { v -> v.copy(giftCards = v.giftCards.filterNot { it.id == id }) }
 
+    fun upsertAccount(account: BankAccount) = update { v ->
+        val exists = v.bankAccounts.any { it.id == account.id }
+        v.copy(bankAccounts = if (exists) v.bankAccounts.map { if (it.id == account.id) account else it } else v.bankAccounts + account)
+    }
+
+    fun deleteAccount(id: String) = update { v -> v.copy(bankAccounts = v.bankAccounts.filterNot { it.id == id }) }
+
     /** Replaces several gift cards at once (by id), e.g. after spending across them. */
     fun upsertGifts(cards: List<GiftCard>) = update { v ->
         val byId = cards.associateBy { it.id }

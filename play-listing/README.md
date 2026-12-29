@@ -173,12 +173,13 @@ First release of TorchKeep: an offline, encrypted vault for your credit cards an
 
 ## Release history
 
-**2.0.0** (versionCode 37, `../TorchKeep-2.0.0-build37-play.aab`), release name `2.0.0`, notes:
+**2.0.0** (versionCode 38, `../TorchKeep-2.0.0-build38-play.aab`; build 37 was signed but not used), release name `2.0.0`, notes:
 ```
 <en-IN>
-• New Glass look: frosted glass design, swipe a card for quick actions, stacked or compact cards. Your current look stays until you switch, and Classic is always one tap away
-• Quick tour of Glass, in Settings or Classic's menu
-• Bank and cardholder filters show as a pill that clears in one tap
+• New Glass look: frosted glass, swipe a card for quick actions, stacked or compact cards. Your current look stays until you switch
+• Glass strength: Clear, Frosted or Solid
+• Bank accounts: number, IFSC, MMID, customer ID. Paste a bank message to fill them in, share in one tap
+• Quick tour, in Settings or Classic's menu
 • Share gift card messages or card photos to TorchKeep
 • Debit cards, search and filters
 • Fixed: scanning card photos and QR codes

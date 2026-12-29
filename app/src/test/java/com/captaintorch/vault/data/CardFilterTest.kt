@@ -47,7 +47,7 @@ class CardFilterTest {
         assertEquals(listOf("ASHA", "Ben"), decoded.savedHolders)
         assertEquals(card, decoded.creditCards.single())
         assertEquals(listOf("Ben"), decoded.withSavedHolder("asha", false).savedHolders)
-        assertTrue(VaultData().mergeFrom(decoded).first.savedHolders.isEmpty())
+        assertTrue(VaultData().mergeFrom(decoded).data.savedHolders.isEmpty())
     }
 
     @Test fun backupPreservesCardButExcludesSuggestionList() {

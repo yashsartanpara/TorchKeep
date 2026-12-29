@@ -79,11 +79,16 @@ internal fun Modifier.aurora(): Modifier {
     }
 }
 
+/** Frosted pane without live blur. [opaque] is Glass strength Solid: nothing behind shows through. */
 @Composable
-internal fun Modifier.frosted(shape: Shape): Modifier {
+internal fun Modifier.frosted(shape: Shape, opaque: Boolean = false): Modifier {
     val dark = LocalVaultExtras.current.dark
     val pane = if (dark) Color(0xFF303030) else Color.White
     val rim = if (dark) .36f else .98f
+    if (opaque) return clip(shape).background(if (dark) Color(0xFF262628) else Color(0xFFFBFBFB))
+        .border(1.dp, if (dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f), shape)
+    val see = glassStrength() == GlassStrength.CLEAR
+    val a = if (see) .55f else 1f
     return clip(shape).drawWithCache {
         val reflection = Brush.verticalGradient(
             listOf(Color.White.copy(if (dark) .08f else .24f), Color.Transparent),
@@ -91,7 +96,7 @@ internal fun Modifier.frosted(shape: Shape): Modifier {
         )
         onDrawBehind { drawRect(reflection) }
     }.background(Brush.linearGradient(listOf(
-        pane.copy(alpha = .82f), pane.copy(alpha = .44f), pane.copy(alpha = .68f),
+        pane.copy(alpha = .82f * a), pane.copy(alpha = .44f * a), pane.copy(alpha = .68f * a),
     ))).border(1.dp, Brush.linearGradient(listOf(
         Color.White.copy(alpha = rim), Color.White.copy(alpha = .08f),
         Color.White.copy(alpha = rim * .78f), Color.White.copy(alpha = .18f),
@@ -113,12 +118,13 @@ private fun lensSpring(held: Boolean, leads: Boolean): SpringSpec<Float> = when 
     else -> spring(.74f, 210f)
 }
 
-/** Start and width of the highlight, in tab widths, from where its two ends are (0 = first tab, 1 = second). */
-internal fun lensSpan(left: Float, right: Float): Pair<Float, Float> {
-    val start = left.coerceIn(-.02f, 1.02f)
-    val end = (1f + right).coerceIn(.98f, 2.02f)
+/** Start and width of the highlight, in tab widths, from where its two ends are (0 = first tab, 1 = second, ...). */
+internal fun lensSpan(left: Float, right: Float, tabs: Int = 2): Pair<Float, Float> {
+    val last = tabs - 1f
+    val start = left.coerceIn(-.02f, last + .02f)
+    val end = (1f + right).coerceIn(.98f, tabs + .02f)
     val wide = (end - start).coerceAtLeast(.86f)
-    return start.coerceAtMost(2.02f - wide) to wide
+    return start.coerceAtMost(tabs + .02f - wide) to wide
 }
 
 /** How far a tab's icon leans towards the passing highlight: nothing at rest on either tab, most halfway. */
@@ -129,14 +135,15 @@ internal fun lensPull(away: Float): Float =
 internal fun GlassDock(tab: Tab, onTab: (Tab) -> Unit, onAdd: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
     var drag by remember { mutableStateOf<Float?>(null) }
-    val target = if (tab == Tab.CREDIT) 0f else 1f
+    val tabs = Tab.entries.size
+    val target = tab.ordinal.toFloat()
     // The highlight's two ends move on their own springs: the front one leaps, the back one catches up, so it stretches like liquid.
     val held = drag != null
-    val left = animateFloatAsState(drag ?: target, lensSpring(held, leads = target == 0f), label = "lens left")
-    val right = animateFloatAsState(drag ?: target, lensSpring(held, leads = target == 1f), label = "lens right")
-    // Each label turns light once the highlight is under it; mid-stretch that is both
-    val overBank by remember { derivedStateOf { left.value < .5f } }
-    val overGift by remember { derivedStateOf { right.value > .5f } }
+    var from by remember { mutableFloatStateOf(target) }
+    val goingLeft = target < from
+    SideEffect { from = target }
+    val left = animateFloatAsState(drag ?: target, lensSpring(held, leads = goingLeft), label = "lens left")
+    val right = animateFloatAsState(drag ?: target, lensSpring(held, leads = !goingLeft), label = "lens right")
     Row(
         Modifier.navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp).fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,43 +154,43 @@ internal fun GlassDock(tab: Tab, onTab: (Tab) -> Unit, onAdd: (() -> Unit)?) {
                     onDragStart = { drag = target },
                     onDragCancel = { drag = null },
                     onDragEnd = {
-                        onTab(if ((drag ?: target) < .5f) Tab.CREDIT else Tab.GIFT)
+                        onTab(Tab.entries[kotlin.math.round(drag ?: target).toInt().coerceIn(0, tabs - 1)])
                         drag = null
                     },
                 ) { change, dx ->
                     change.consume()
-                    drag = ((drag ?: target) + dx * 2f / size.width).coerceIn(0f, 1f)
+                    drag = ((drag ?: target) + dx * tabs / size.width).coerceIn(0f, tabs - 1f)
                 }
             }) {
             Box(Modifier.layout { m, c ->
-                val (x, wide) = lensSpan(left.value, right.value)
-                val half = c.maxWidth / 2f
+                val (x, wide) = lensSpan(left.value, right.value, tabs)
+                val half = c.maxWidth / tabs.toFloat()
                 val p = m.measure(androidx.compose.ui.unit.Constraints.fixed((half * wide).toInt(), c.maxHeight))
                 layout(c.maxWidth, c.maxHeight) { p.place((half * x).toInt(), 0) }
             }.graphicsLayer { scaleY = 1f - .13f * abs(right.value - left.value).coerceAtMost(1f) }.glass(selected = true, mute = true))
             Row(Modifier.fillMaxSize().selectableGroup()) {
                 Tab.entries.forEach { item ->
                     val active = item == tab
-                    val underLens = if (item == Tab.GIFT) overGift else overBank
-                    val tint = if (underLens) cs.onPrimary else cs.onSurface
                     val place = item.ordinal
+                    // A label turns light once the highlight is under it; mid-stretch that is more than one
+                    val underLens = place + .5f > left.value && place - .5f < right.value
+                    val tint = if (underLens) cs.onPrimary else cs.onSurface
                     val lift by animateFloatAsState(if (active) 1f else 0f, spring(.42f, 380f), label = "tab lift")
-                    val bank = item == Tab.CREDIT
                     Column(
                         Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(active, role = Role.Tab) { onTab(item) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(if (bank) Icons.Rounded.CreditCard else Icons.Rounded.CardGiftcard, null,
+                        Icon(when (item) { Tab.CREDIT -> Icons.Rounded.CreditCard; Tab.GIFT -> Icons.Rounded.CardGiftcard; Tab.ACCOUNT -> Icons.Rounded.AccountBalance }, null,
                             Modifier.size(23.dp).graphicsLayer {
                                 // Pulled along as the highlight passes, then lands with a small bounce
                                 translationX = lensPull((left.value + right.value) / 2f - place) * 13.dp.toPx()
                                 translationY = -lift * 1.5.dp.toPx()
-                                rotationZ = (if (bank) -8f else 8f) * lift
+                                rotationZ = (if (item == Tab.GIFT) 8f else -8f) * lift
                                 val s = 1f + .13f * lift; scaleX = s; scaleY = s
                             }, tint)
                         // The dock has a fixed height, so very large text stops here.
                         CapTextScale(1.25f) {
-                            Text(if (bank) "Bank cards" else "Gift cards", Modifier.graphicsLayer {
+                            Text(when (item) { Tab.CREDIT -> "Cards"; Tab.GIFT -> "Gift cards"; Tab.ACCOUNT -> "Accounts" }, Modifier.graphicsLayer {
                                 translationX = lensPull((left.value + right.value) / 2f - place) * 6.dp.toPx()
                             }, style = MaterialTheme.typography.labelMedium, color = tint)
                         }
@@ -194,7 +201,7 @@ internal fun GlassDock(tab: Tab, onTab: (Tab) -> Unit, onAdd: (() -> Unit)?) {
         if (onAdd != null) {
             Spacer(Modifier.width(12.dp))
             Box(Modifier.size(62.dp).glass(selected = true, mute = true).pressable(onClick = onAdd), Alignment.Center) {
-                Icon(Icons.Rounded.Add, if (tab == Tab.CREDIT) "Add bank card" else "Add gift cards", Modifier.size(30.dp), cs.onPrimary)
+                Icon(Icons.Rounded.Add, when (tab) { Tab.CREDIT -> "Add bank card"; Tab.GIFT -> "Add gift cards"; Tab.ACCOUNT -> "Add bank account" }, Modifier.size(30.dp), cs.onPrimary)
             }
         }
     }
@@ -370,6 +377,15 @@ internal fun GlassPreferences(a: Appearance, change: (() -> Unit) -> Unit) {
             }
         }
     }
+    Text("Glass", Modifier.padding(top = 24.dp, bottom = 12.dp), style = type.titleMedium)
+    Segmented(GlassStrength.entries.map { Segment(it, it.label) }, a.glassStrength,
+        { change { a.pickGlassStrength(it) } }, Modifier.fillMaxWidth(), height = 48.dp)
+    Text(
+        if (highContrastText()) "High contrast text is on in your phone's settings, so the glass is solid."
+        else "Clear shows more of what's behind. Solid is easiest to read and lightest on the battery.",
+        Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), style = type.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Text("Text size", Modifier.padding(top = 24.dp, bottom = 12.dp), style = type.titleMedium)
     Segmented(TextSize.entries.map { Segment(it, it.label) }, a.glassSize,
         { change { a.setGlassScale(it) } }, Modifier.fillMaxWidth(), height = 48.dp)

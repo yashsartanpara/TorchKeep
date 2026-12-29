@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
@@ -152,9 +153,11 @@ sealed interface Screen {
     data object DebugLogs : Screen
     data object PrivacyCheck : Screen
     data object Appearance : Screen
+    data class AccountDetail(val id: String) : Screen
+    data class AccountEdit(val id: String?, val initial: com.captaintorch.vault.parse.ParsedAccount? = null) : Screen
 }
 
-enum class Tab { CREDIT, GIFT }
+enum class Tab { CREDIT, GIFT, ACCOUNT }
 
 @Composable
 fun VaultApp(
@@ -214,6 +217,12 @@ fun VaultApp(
         if (!modern) toast("Card deleted")
         else undoable("Card deleted") { repo.update { v -> v.copy(creditCards = v.creditCards.putBack(gone) { it.id }) } }
     }
+    fun removeAccount(id: String) {
+        val gone = data.bankAccounts.withIndex().filter { it.value.id == id }
+        repo.deleteAccount(id)
+        if (!modern) toast("Account deleted")
+        else undoable("Account deleted") { repo.update { v -> v.copy(bankAccounts = v.bankAccounts.putBack(gone) { it.id }) } }
+    }
     fun removeGifts(ids: Set<String>) {
         val gone = data.giftCards.withIndex().filter { it.value.id in ids }
         repo.deleteGifts(ids)
@@ -251,8 +260,16 @@ fun VaultApp(
 
     LaunchedEffect(sharedText, active) {
         if (sharedText != null && active) {
-            tab = Tab.GIFT
-            stack = listOf(Screen.Home, Screen.GiftPaste(sharedText))
+            // Account details (an IFSC and an account number) open the account form; anything else is read for gift cards
+            val account = com.captaintorch.vault.parse.AccountTextParser.parse(sharedText)
+                ?.takeIf { com.captaintorch.vault.parse.GiftCardParser.parse(sharedText).cards.isEmpty() }
+            if (account != null) {
+                tab = Tab.ACCOUNT
+                stack = listOf(Screen.Home, Screen.AccountEdit(null, account))
+            } else {
+                tab = Tab.GIFT
+                stack = listOf(Screen.Home, Screen.GiftPaste(sharedText))
+            }
             onSharedConsumed()
         }
     }
@@ -269,7 +286,8 @@ fun VaultApp(
         when (val found = com.captaintorch.vault.parse.SharedPhoto.classify(lines)) {
             is com.captaintorch.vault.parse.SharedPhoto.Found.Gift -> { tab = Tab.GIFT; stack = listOf(Screen.Home, Screen.GiftPaste(found.text)) }
             is com.captaintorch.vault.parse.SharedPhoto.Found.Card -> { tab = Tab.CREDIT; stack = listOf(Screen.Home, Screen.CreditEdit(null, scan = found.scan)) }
-            null -> toast("No gift card or card number found in that photo.")
+            is com.captaintorch.vault.parse.SharedPhoto.Found.Account -> { tab = Tab.ACCOUNT; stack = listOf(Screen.Home, Screen.AccountEdit(null, found.account)) }
+            null -> toast("No gift card, card number or account details found in that photo.")
         }
     }
     BackHandler(enabled = active && stack.size > 1) { pop() }
@@ -316,6 +334,10 @@ fun VaultApp(
                         onOpenGift = { push(Screen.GiftDetail(it)) },
                         onEditGift = { push(Screen.GiftEdit(it)) },
                         onPayGift = { push(Screen.GiftPay) },
+                        onAddAccount = { push(Screen.AccountEdit(null)) },
+                        onOpenAccount = { push(Screen.AccountDetail(it)) },
+                        onEditAccount = { push(Screen.AccountEdit(it)) },
+                        onDeleteAccount = ::removeAccount,
                         newCardId = newCardId,
                         onNewCardShown = { newCardId = null },
                     )
@@ -439,6 +461,24 @@ fun VaultApp(
                         onSave = { if (here == stack) { repo.upsertGift(it); tab = Tab.GIFT; close(); toast("Gift card saved") } },
                     )
 
+                    is Screen.AccountDetail -> Held(data.bankAccounts.find { it.id == s.id }, ::close) { account ->
+                        AccountDetailScreen(
+                            account = account, onBack = ::close, onEdit = { push(Screen.AccountEdit(account.id)) },
+                            onDelete = { removeAccount(account.id); close() },
+                            onExternalLaunch = onExternalLaunch,
+                        )
+                    }
+
+                    is Screen.AccountEdit -> AccountEditScreen(
+                        existing = remember { s.id?.let { id -> data.bankAccounts.find { it.id == id } } },
+                        // As they were when the form opened: an account saved here must not be reported as its own duplicate.
+                        otherKeys = remember { data.bankAccounts.filter { it.id != s.id }.map { it.key }.toSet() },
+                        savedHolders = data.savedHolders,
+                        onBack = ::close,
+                        onSave = { if (here == stack) { repo.upsertAccount(it); tab = Tab.ACCOUNT; close(); toast("Account saved") } },
+                        initial = s.initial,
+                    )
+
                     Screen.Security -> SecurityScreen(strongBox = strongBox, onBack = ::close)
                     Screen.Support -> SupportScreen(onBack = ::close, onExternalLaunch = onExternalLaunch, onToast = ::toast)
                     Screen.DebugLogs -> DebugLogScreen(onBack = ::close, onExternalLaunch = onExternalLaunch, onToast = ::toast)
@@ -520,6 +560,10 @@ private fun HomeScreen(
     onOpenGift: (String) -> Unit,
     onEditGift: (String) -> Unit,
     onPayGift: () -> Unit = {},
+    onAddAccount: () -> Unit = {},
+    onOpenAccount: (String) -> Unit = {},
+    onEditAccount: (String) -> Unit = {},
+    onDeleteAccount: (String) -> Unit = {},
     newCardId: String? = null,
     onNewCardShown: () -> Unit = {},
     commands: HomeCommands,
@@ -603,10 +647,12 @@ private fun HomeScreen(
             VaultTopBar(
                 title = {
                     val total = data.creditCards.size + data.giftCards.size
+                    val accounts = data.bankAccounts.size
                     if (look.modern) GlassTitle() else CapTextScale(1.15f) { Column {
                         Text("TorchKeep", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
                         Text(
-                            if (total == 1) "1 card stored" else "$total cards stored",
+                            (if (total == 1) "1 card" else "$total cards") +
+                                (if (accounts == 0) "" else if (accounts == 1) ", 1 account" else ", $accounts accounts") + " stored",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                         )
@@ -695,8 +741,11 @@ private fun HomeScreen(
         },
         bottomBar = {
             if (look.modern) {
-                val add = if (tab == Tab.CREDIT) onAddCredit.takeIf { data.creditCards.isNotEmpty() }
-                    else onAddGift.takeIf { data.giftCards.isNotEmpty() }
+                val add = when (tab) {
+                    Tab.CREDIT -> onAddCredit.takeIf { data.creditCards.isNotEmpty() }
+                    Tab.GIFT -> onAddGift.takeIf { data.giftCards.isNotEmpty() }
+                    Tab.ACCOUNT -> onAddAccount.takeIf { data.bankAccounts.isNotEmpty() }
+                }
                 // Several cards selected: their actions take the dock's place.
                 AnimatedContent(LocalDockSlot.current.value, contentKey = { it != null }, label = "dock", transitionSpec = {
                     (slideInVertically(Motion.panel()) { it / 2 } + fadeIn(Motion.std(200))) togetherWith
@@ -711,11 +760,15 @@ private fun HomeScreen(
                 )
                 NavigationBarItem(
                     selected = tab == Tab.CREDIT, onClick = { onTab(Tab.CREDIT) }, colors = itemColors,
-                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Bank cards") },
+                    icon = { Icon(Icons.Rounded.CreditCard, null) }, label = { Text("Cards") },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.GIFT, onClick = { onTab(Tab.GIFT) }, colors = itemColors,
                     icon = { Icon(Icons.Rounded.CardGiftcard, null) }, label = { Text("Gift cards") },
+                )
+                NavigationBarItem(
+                    selected = tab == Tab.ACCOUNT, onClick = { onTab(Tab.ACCOUNT) }, colors = itemColors,
+                    icon = { Icon(Icons.Rounded.AccountBalance, null) }, label = { Text("Accounts") },
                 )
             } }
         },
@@ -743,6 +796,14 @@ private fun HomeScreen(
                 onExternalLaunch = onExternalLaunch,
                 onToast = onToast,
                 active = tab == Tab.GIFT,
+            )
+        }
+        TabPane(tab == Tab.ACCOUNT, 1) {
+            AccountListContent(
+                data.bankAccounts, pad, onAddAccount, onOpenAccount,
+                onEdit = onEditAccount, onDelete = onDeleteAccount,
+                onTogglePin = { repo.upsertAccount(it.copy(pinned = !it.pinned)) },
+                onExternalLaunch = onExternalLaunch,
             )
         }
     }
@@ -834,20 +895,23 @@ private fun HomeScreen(
                         }
                         val incoming = VaultJson.decode(String(plain, Charsets.UTF_8))
                         plain.fill(0)
-                        var added = 0 to 0
+                        var added = Triple(0, 0, 0)
                         repo.update { current ->
-                            val (merged, cc, gc) = current.mergeFrom(incoming)
-                            added = cc to gc
-                            merged
+                            val m = current.mergeFrom(incoming)
+                            added = Triple(m.cards, m.gifts, m.accounts)
+                            m.data
                         }
                         added
                     }
                     busy = false
-                    result.onSuccess { (cc, gc) ->
+                    result.onSuccess { (cc, gc, ac) ->
                         importUri = null
+                        fun n(k: Int, what: String) = "$k $what${if (k == 1) "" else "s"}"
                         onToast(
-                            if (cc + gc == 0) "Nothing new in this backup. Every card is already here."
-                            else "Imported $cc bank card${if (cc == 1) "" else "s"} and $gc gift card${if (gc == 1) "" else "s"}",
+                            if (cc + gc + ac == 0) "Nothing new in this backup. Everything is already here."
+                            else "Imported " + listOfNotNull(
+                                n(cc, "bank card"), n(gc, "gift card"), ac.takeIf { it > 0 }?.let { n(it, "bank account") },
+                            ).let { if (it.size == 3) "${it[0]}, ${it[1]} and ${it[2]}" else it.joinToString(" and ") },
                         )
                     }.onFailure { e ->
                         if (e !is BackupCrypto.WrongPassphraseException && e !is BackupCrypto.NotABackupException) ErrorLog.record(ctx, "Import backup", e)

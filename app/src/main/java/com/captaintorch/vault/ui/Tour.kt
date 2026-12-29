@@ -39,9 +39,10 @@ private enum class TourStep(val title: String, val body: String) {
     SWIPE("Swipe a card", "Left to copy, pay or share. Right to pin, edit or delete. Gift cards swipe too."),
     VIEW("View, sort and filter", "One button for all three: change the layout, the order, or which cards show."),
     MOVE("Drag to arrange", "Hold a card, then drag it to where you want it."),
+    ACCOUNTS("Bank accounts", "Keep account numbers and IFSC codes in the Accounts tab. Paste a message to fill them in, then share them in one tap."),
 }
 
-/** What 2.0 hides behind gestures and icons, in three short looks. Only a sample card is shown, so it works with an empty wallet too. */
+/** What Glass hides behind gestures and icons, and the Accounts tab, in four short looks. Only a sample card is shown, so it works with an empty wallet too. */
 @Composable
 internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone: () -> Unit, onAdd: () -> Unit) {
     var at by remember { mutableIntStateOf(0) }
@@ -65,6 +66,7 @@ internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone
                             TourStep.SWIPE -> SwipeDemo()
                             TourStep.VIEW -> ViewDemo()
                             TourStep.MOVE -> MoveDemo()
+                            TourStep.ACCOUNTS -> AccountDemo()
                         }
                     }
                 }
@@ -100,6 +102,12 @@ internal fun QuickTour(open: Boolean, empty: Boolean, onSkip: () -> Unit, onDone
                 Box(Modifier.size(width, 6.dp).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(.25f), CircleShape))
             }
         }
+        // Last step: the way back, so trying Glass never feels like a one-way door
+        if (last) Text(
+            "Prefer the old look? Classic is one tap away in Settings.",
+            Modifier.fillMaxWidth().padding(top = 12.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 
@@ -245,5 +253,68 @@ private fun MoveDemo() {
             MiniCard(card, 50.dp, Modifier.zIndex(if (up || lift > .01f) 1f else 0f).offset(y = y).graphicsLayer { val s = 1f + .06f * lift; scaleX = s; scaleY = s })
         }
         Finger(Modifier.zIndex(2f).align(Alignment.TopCenter).offset(y = finger + 8.dp).graphicsLayer { alpha = touch.value })
+    }
+}
+
+/** A copied message is pasted, and becomes a saved account ready to share. Sample details only. */
+@Composable
+private fun AccountDemo() {
+    var saved by remember { mutableStateOf(false) }
+    val touch = remember { Animatable(0f) }
+    val share = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            saved = false
+            delay(1100)
+            touch.animateTo(1f, tween(160))
+            delay(140)
+            saved = true
+            touch.animateTo(0f, tween(200))
+            delay(700)
+            repeat(2) { share.animateTo(1f, tween(180)); share.animateTo(0f, tween(260)) }
+            delay(1500)
+        }
+    }
+    val cs = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Box(Modifier.width(260.dp).height(190.dp), Alignment.Center) {
+        val message by animateFloatAsState(if (saved) 0f else 1f, tween(260), label = "Message")
+        // The copied message, as it would arrive in a chat
+        Column(
+            Modifier.fillMaxWidth().graphicsLayer { alpha = message; translationY = (1f - message) * -16.dp.toPx() }
+                .shadow(5.dp, RoundedCornerShape(16.dp)).background(cs.surface, RoundedCornerShape(16.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            listOf("Account number: 1234 5678 9012", "IFSC: ABCD0001234", "Account holder: Your Name").forEach {
+                Text(it, style = type.bodySmall, color = cs.onSurface)
+            }
+            Row(Modifier.padding(top = 8.dp).align(Alignment.End).background(cs.primary, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ContentPaste, null, Modifier.size(14.dp), cs.onPrimary)
+                Spacer(Modifier.width(6.dp))
+                Text("Paste", style = type.labelMedium, color = cs.onPrimary)
+            }
+        }
+        Finger(Modifier.align(Alignment.BottomEnd).offset(x = (-14).dp, y = (-22).dp).graphicsLayer { alpha = touch.value })
+        // The saved account
+        val row by animateFloatAsState(if (saved) 1f else 0f, spring(.8f, 300f), label = "Account")
+        Row(
+            Modifier.fillMaxWidth().graphicsLayer { alpha = row; translationY = (1f - row) * 22.dp.toPx() }
+                .glass(RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(38.dp).background(Color.White, RoundedCornerShape(11.dp)), Alignment.Center) {
+                Icon(Icons.Rounded.AccountBalance, null, Modifier.size(22.dp), Color(0xFF333333))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Your bank", style = type.titleSmall, color = cs.onSurface)
+                Text("•••• 9012  ·  ABCD0001234", style = type.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
+            }
+            Box(Modifier.size(34.dp).graphicsLayer { val k = 1f + .18f * share.value; scaleX = k; scaleY = k }
+                .background(cs.primary, CircleShape), Alignment.Center) {
+                Icon(Icons.Rounded.Share, null, Modifier.size(17.dp), cs.onPrimary)
+            }
+        }
     }
 }

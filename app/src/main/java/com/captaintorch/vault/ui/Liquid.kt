@@ -1,6 +1,10 @@
 package com.captaintorch.vault.ui
 
 import android.os.Build
+import android.view.accessibility.AccessibilityManager
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
@@ -44,23 +48,31 @@ internal fun Modifier.glass(
     /** Takes the colour out of what shows through, so bright cards don't tint the controls above them. */
     mute: Boolean = false,
 ): Modifier {
+    val strength = glassStrength()
+    if (strength == GlassStrength.SOLID) {
+        return if (selected) background(MaterialTheme.colorScheme.primary, shape) else frosted(shape, opaque = true)
+    }
     if (source == null || Build.VERSION.SDK_INT < 31) {
         return if (selected) background(MaterialTheme.colorScheme.primary, shape) else frosted(shape)
     }
     val dark = LocalVaultExtras.current.dark
     val fill = if (dark xor selected) Color.Black else Color.White
+    val see = strength == GlassStrength.CLEAR
+    // A large phone font gets a more solid pane behind its text
+    val boost = if (LocalConfiguration.current.fontScale >= 1.3f) .1f else 0f
     val opacity = when {
         selected -> .72f
         clear -> .21f
-        mute -> if (dark) .5f else .66f
-        dark -> .42f
-        else -> .52f
+        // Clear: a light tint and almost no blur, so shapes show through. Frosted: a heavier tint and blur.
+        mute -> (if (dark) .5f else .66f) - (if (see) .24f else 0f) + boost
+        dark -> (if (see) .16f else .46f) + boost
+        else -> (if (see) .24f else .58f) + boost
     }
     return drawBackdrop(
         backdrop = source, shape = { shape },
         effects = {
             if (mute) colorControls(saturation = .12f)
-            blur(if (clear) 1.5.dp.toPx() else 6.dp.toPx())
+            blur(if (clear) 1.5.dp.toPx() else if (see) 1.dp.toPx() else 10.dp.toPx())
             lens(12.dp.toPx(), 22.dp.toPx(), depthEffect = true)
         },
         highlight = { Highlight(width = 1.4.dp, style = HighlightStyle.Default(
@@ -74,6 +86,33 @@ internal fun Modifier.glass(
             )))
         },
     )
+}
+
+/**
+ * The glass strength actually drawn: the one picked in Appearance, made Solid while the phone's
+ * High contrast text is on (Android 16+), and never Clear with a large phone font.
+ */
+@Composable
+internal fun glassStrength(): GlassStrength {
+    val chosen = LocalAppearance.current.glassStrength
+    if (highContrastText()) return GlassStrength.SOLID
+    if (chosen == GlassStrength.CLEAR && LocalConfiguration.current.fontScale >= 1.3f) return GlassStrength.FROSTED
+    return chosen
+}
+
+/** The phone's High contrast text setting, kept up to date while the app is open. Android 16 made it public. */
+@Composable
+internal fun highContrastText(): Boolean {
+    if (Build.VERSION.SDK_INT < 36) return false
+    val ctx = LocalContext.current
+    val am = remember(ctx) { ctx.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(am) { mutableStateOf(runCatching { am?.isHighContrastTextEnabled == true }.getOrDefault(false)) }
+    DisposableEffect(am) {
+        val listener = AccessibilityManager.HighContrastTextStateChangeListener { on = it }
+        val added = runCatching { am?.addHighContrastTextStateChangeListener(ContextCompat.getMainExecutor(ctx), listener) }.isSuccess
+        onDispose { if (added) runCatching { am?.removeHighContrastTextStateChangeListener(listener) } }
+    }
+    return on
 }
 
 // A fine dot grid that fades in from two corners. It gives the glass something to bend; the middle stays plain.

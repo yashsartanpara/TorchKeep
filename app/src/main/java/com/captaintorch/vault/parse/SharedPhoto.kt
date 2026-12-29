@@ -6,6 +6,8 @@ object SharedPhoto {
         /** Text to open in the gift card paste screen. */
         data class Gift(val text: String) : Found
         data class Card(val scan: ScannedCard) : Found
+        /** A screenshot of account details: a bank card never shows an IFSC. */
+        data class Account(val account: ParsedAccount) : Found
     }
 
     private val IC = RegexOption.IGNORE_CASE
@@ -17,6 +19,7 @@ object SharedPhoto {
     /** [lines]: OCR lines of the photo. Null when it holds neither. */
     fun classify(lines: List<String>, thisYear: Int = java.time.LocalDate.now().year): Found? {
         val text = lines.joinToString("\n")
+        AccountTextParser.parse(text)?.let { return Found.Account(it) }
         val card = CardTextParser.parse(lines, thisYear)
         val giftWords = GIFT_WORDS.containsMatchIn(text)
         // A bank card looks like one (expiry or card words) and doesn't talk about gift cards
